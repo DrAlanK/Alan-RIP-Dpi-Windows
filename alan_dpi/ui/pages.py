@@ -932,6 +932,17 @@ class CompactTelemetryCard(NeuCard):
 
 
 class HomePage(QWidget):
+    open_home_hub_requested = Signal()
+    home_e2e_ping_requested = Signal()
+    home_e2e_ping_finished = Signal(int)
+    home_hub_location_selected = Signal(str)
+    home_repo_refresh_requested = Signal()
+    home_protocol_filter_changed = Signal(str)
+    repo_speedtest_requested = Signal()
+    repo_speedtest_stop_requested = Signal()
+    repo_speed_row_ready = Signal(dict)
+    repo_speed_finished = Signal(list)
+    repo_speed_connect_requested = Signal(str, str)
     connect_triggered = Signal(str)
     disconnect_triggered = Signal()
     output_selection_changed = Signal(str)
@@ -1126,6 +1137,7 @@ class HomePage(QWidget):
         self._rebuild_auto_location_combo()
         self._sync_auto_location_enabled_state()
         self._refresh_visual_route()
+        _attach_v170_home_hub(self)
 
     def selected_output_key(self) -> str:
         data = self.output_combo.currentData()
@@ -1481,6 +1493,9 @@ class HomePage(QWidget):
                 self.ip_card.sub_lbl.setText("---")
 
     def apply_telemetry(self, snap: dict) -> None:
+        _conn_now = bool(snap.get('is_connected', False) if isinstance(snap, dict) else getattr(snap, 'is_connected', False))
+        if not _conn_now and hasattr(self, 'reset_home_e2e_ping_ui'):
+            self.reset_home_e2e_ping_ui()
         self._last_snap = dict(snap)
         raw_phase = str(snap.get("ui_phase") or "").upper()
         raw_state = str(snap.get("state") or "disconnected").lower()
@@ -1612,6 +1627,34 @@ class HomePage(QWidget):
             sw.set_palette_theme(palette)
         for c in (self.ip_card, self.ping_card, self.dl_card, self.ul_card):
             c.set_palette_theme(palette)
+
+    def _on_home_e2e_ping_ui(self, ms: int) -> None:
+        if hasattr(self, "btn_home_e2e_ping"):
+            self.btn_home_e2e_ping.setEnabled(True)
+        val_lbl = getattr(self, "_e2e_ping_value_lbl", None)
+        if val_lbl is None:
+            return
+        if int(ms) > 0:
+            val_lbl.setText(f"{int(ms)} ms")
+        else:
+            val_lbl.setText("Timeout")
+
+    def reset_home_e2e_ping_ui(self) -> None:
+        val_lbl = getattr(self, "_e2e_ping_value_lbl", None)
+        if val_lbl is not None:
+            val_lbl.setText("---")
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 class ConfigsPage(QWidget):
@@ -2259,6 +2302,7 @@ class ConfigsPage(QWidget):
 
 
 class LabPage(QWidget):
+    open_universal_ip_scanner_requested = Signal()
     start_lab_scan_requested = Signal(str, list, str, str, bool, bool, bool)
     start_clean_ip_requested = Signal(int)
     start_doh_scan_requested = Signal()
@@ -2530,6 +2574,7 @@ class LabPage(QWidget):
         self._apply_table_headers()
         self._sync_scope_selectors()
         _auto_justify_button_bars(self)
+        _attach_v170_lab_scanner_button(self)
 
     def set_doh_repositories(self, repos: list) -> None:
         if self._doh_rows:
@@ -2666,6 +2711,9 @@ class LabPage(QWidget):
 
     def _on_mode_switched(self, idx: int) -> None:
         self.stack.setCurrentIndex(idx)
+        _ra = getattr(self, '_v170_radar_anchor_btn', None)
+        if _ra is not None and hasattr(self, 'btn_open_universal_ip_scanner') and _ra.parentWidget() is self:
+            self.btn_open_universal_ip_scanner.setVisible(not _ra.isHidden())
 
     def _sync_scope_selectors(self, *_args) -> None:
         scope = str(self.scope_combo.currentData() or "single")
@@ -3081,6 +3129,11 @@ class LabPage(QWidget):
 
 
 class RoutingSettingsPage(QWidget):
+    carrier_memory_clear_requested = Signal()
+    backup_export_file_requested = Signal()
+    backup_copy_clip_requested = Signal()
+    backup_import_file_requested = Signal()
+    backup_paste_clip_requested = Signal()
     pro_hot_reload_requested = Signal(dict)
     dns_benchmark_requested = Signal()
     dns_benchmark_finished = Signal(str, str)
@@ -4067,7 +4120,7 @@ class RoutingSettingsPage(QWidget):
                 "routing_domain_strategy": "IPIfNonMatch",
                 "block_ads_malware": True,
                 "bypass_lan_private": True,
-                "tun_mtu": 1360,
+                "tun_mtu": 1280,
                 "tcp_nodelay_enabled": True,
                 "tcp_fast_open": False,
                 "tcp_keepalive_sec": 30,
@@ -4144,6 +4197,12 @@ class RoutingSettingsPage(QWidget):
             "max_log_lines": int(self.pro_max_logs.value()),
             "tray_ram_trim_enabled": bool(self.pro_tray_trim.isChecked()),
             "eco_low_power_mode": bool(self.pro_eco_mode.isChecked()),
+            "telegram_mtproto_routing": bool(self.pro_tg_mtproto_chk.isChecked()),
+            "warm_pool_enabled": bool(self.pro_warm_pool_chk.isChecked()),
+            "racing_enabled": bool(self.pro_racing_chk.isChecked()),
+            "carrier_memory_enabled": bool(self.pro_carrier_mem_chk.isChecked()),
+            "strict_method_lock": bool(self.pro_strict_lock_chk.isChecked()),
+            "locked_vector_id": str(self.pro_locked_vec_combo.currentData() or ""),
         }
         if hot_reload:
             self.pro_hot_reload_requested.emit(payload)
@@ -4199,7 +4258,7 @@ class RoutingSettingsPage(QWidget):
         if "custom_direct_rules" in s: self.pro_direct_rules.setPlainText(str(s["custom_direct_rules"] or ""))
         if "custom_block_rules" in s: self.pro_block_rules.setPlainText(str(s["custom_block_rules"] or ""))
 
-        if "tun_mtu" in s: self.pro_tun_mtu.setValue(int(s["tun_mtu"] or 1360))
+        if "tun_mtu" in s: self.pro_tun_mtu.setValue(int(s["tun_mtu"] or 1280))
         if "tcp_maxseg_override" in s: self.pro_tcp_mss.setValue(int(s["tcp_maxseg_override"] if s["tcp_maxseg_override"] is not None else 1220))
         if "socket_rcvbuf_kb" in s: self.pro_rcvbuf_kb.setValue(int(s["socket_rcvbuf_kb"] or 256))
         if "socket_sndbuf_kb" in s: self.pro_sndbuf_kb.setValue(int(s["socket_sndbuf_kb"] or 96))
@@ -4218,6 +4277,12 @@ class RoutingSettingsPage(QWidget):
         if "max_log_lines" in s: self.pro_max_logs.setValue(int(s["max_log_lines"] or 250))
         if "tray_ram_trim_enabled" in s: self.pro_tray_trim.setChecked(bool(s["tray_ram_trim_enabled"]))
         if "eco_low_power_mode" in s: self.pro_eco_mode.setChecked(bool(s["eco_low_power_mode"]))
+        if "telegram_mtproto_routing" in s: self.pro_tg_mtproto_chk.setChecked(bool(s["telegram_mtproto_routing"]))
+        if "warm_pool_enabled" in s: self.pro_warm_pool_chk.setChecked(bool(s["warm_pool_enabled"]))
+        if "racing_enabled" in s: self.pro_racing_chk.setChecked(bool(s["racing_enabled"]))
+        if "carrier_memory_enabled" in s: self.pro_carrier_mem_chk.setChecked(bool(s["carrier_memory_enabled"]))
+        if "strict_method_lock" in s: self.pro_strict_lock_chk.setChecked(bool(s["strict_method_lock"]))
+        _set_cb(self.pro_locked_vec_combo, "locked_vector_id", "")
 
     def update_hardware_badge(self, info: dict) -> None:
         if not hasattr(self, "hw_live_badge") or not isinstance(info, dict):
@@ -4231,6 +4296,14 @@ class RoutingSettingsPage(QWidget):
         self.hw_live_badge.setText(_rtl_mix(
             f"مصرف زنده RAM  —  رابط کاربری: {py_mb} MB  |  هسته Xray: {xr_mb} MB  |  مجموع: {tot} MB  |  تردها: {thr}{extra}"
         ))
+
+    def update_carrier_memory_badge(self, summary: dict) -> None:
+        if not hasattr(self, 'carrier_mem_lbl') or not isinstance(summary, dict):
+            return
+        nk = summary.get('network_key', 'default')
+        lv = summary.get('last_vector') or '-'
+        ip = summary.get('best_clean_ip') or '-'
+        self.carrier_mem_lbl.setText(_rtl_mix(f'شبکه فعال: {nk} | آخرین متد برنده: {lv} | IP تمیز: {ip}'))
 
 
 
@@ -4395,7 +4468,7 @@ class AboutPage(QWidget):
         t_line.setSpacing(10)
         self.title_lbl = QLabel("Alan-RIP-Dpi")
         self.title_lbl.setObjectName("PageTitle")
-        self.ver_pill = QLabel("v1.6.1")
+        self.ver_pill = QLabel("v1.7.0")
         self.ver_pill.setObjectName("EmeraldPill")
         enforce_english_ltr(self.ver_pill, mono_size=10, bold=True)
         t_line.addWidget(self.title_lbl)
@@ -4507,7 +4580,7 @@ class AboutPage(QWidget):
         self.btn_check_upd.setEnabled(True)
         if not isinstance(info, dict):
             return
-        cur_v = str(info.get("current_version") or "1.6.1")
+        cur_v = str(info.get("current_version") or "1.7.0")
         lat_v = str(info.get("latest_version") or cur_v)
         self.ver_pill.setText(f"v{cur_v}")
 
@@ -5231,6 +5304,30 @@ def _attach_pro_network_settings_hub(page) -> None:
     g1b.addWidget(page.pro_wd_interval, 1, 3)
     g1b.addWidget(page.pro_wd_heal, 2, 0, 1, 4)
     v1.addWidget(p1b)
+    p1c, g1c = _make_panel("شتاب‌دهی v1.7.0: استخر گرم، Racing، قفل متد، یادگیری شبکه و تلگرام MTProto")
+    page.pro_tg_mtproto_chk = QCheckBox(_rtl_mix("مسیریابی اختصاصی تلگرام MTProto (حفظ نشست خام IP)")) 
+    page.pro_warm_pool_chk = QCheckBox(_rtl_mix("استخر کانکشن گرم (WarmSocketPool — ۳ سوکت آماده)")) 
+    page.pro_racing_chk = QCheckBox(_rtl_mix("موتور Racing چندمسیره + تشخیص مرگ تطبیقی (EMA RTT)")) 
+    page.pro_carrier_mem_chk = QCheckBox(_rtl_mix("یادگیری خودکار شبکه و اپراتور (AlanCarrierMemory)")) 
+    page.pro_strict_lock_chk = QCheckBox(_rtl_mix("قفل قطعی متد انتخابی (Strict Method Lock)")) 
+    page.pro_locked_vec_combo = QComboBox()
+    page.pro_locked_vec_combo.addItem(_rtl_mix("بدون قفل (خودکار)"), "")
+    for i_v in range(29):
+        vid_s = f"VEC-{i_v:02d}"
+        page.pro_locked_vec_combo.addItem(vid_s, vid_s)
+    page.carrier_mem_lbl = QLabel(_rtl_mix("حافظه شبکه: آماده یادگیری"))
+    page.carrier_mem_lbl.setStyleSheet("color: #34D399; font-size: 11px;")
+    page.btn_clear_carrier_mem = ActionPillButton("refresh", "پاکسازی حافظه یادگیری شبکه", variant="ghost")
+    g1c.addWidget(page.pro_tg_mtproto_chk, 0, 0, 1, 2)
+    g1c.addWidget(page.pro_warm_pool_chk, 0, 2, 1, 2)
+    g1c.addWidget(page.pro_racing_chk, 1, 0, 1, 2)
+    g1c.addWidget(page.pro_carrier_mem_chk, 1, 2, 1, 2)
+    g1c.addWidget(page.pro_strict_lock_chk, 2, 0, 1, 2)
+    g1c.addWidget(_lbl("متد قفل‌شده:"), 2, 2)
+    g1c.addWidget(page.pro_locked_vec_combo, 2, 3)
+    g1c.addWidget(page.carrier_mem_lbl, 3, 0, 1, 2)
+    g1c.addWidget(page.btn_clear_carrier_mem, 3, 2, 1, 2)
+    v1.addWidget(p1c)
     v1.addStretch(1)
     tabs.addTab(tab_core, "هسته و پروتکل")
 
@@ -5411,7 +5508,7 @@ def _attach_pro_network_settings_hub(page) -> None:
     p4a, g4a = _make_panel("تیونینگ سوکت لایه ۴ (MTU / MSS / بافرهای کرنل)")
     page.pro_tun_mtu = QSpinBox()
     page.pro_tun_mtu.setRange(1200, 1500)
-    page.pro_tun_mtu.setValue(1360)
+    page.pro_tun_mtu.setValue(1280)
 
     page.pro_tcp_mss = QSpinBox()
     page.pro_tcp_mss.setRange(0, 1460)
@@ -5546,6 +5643,19 @@ def _attach_pro_network_settings_hub(page) -> None:
     g5a.addWidget(page.pro_tray_trim, 4, 0, 1, 4)
     g5a.addWidget(page.pro_eco_mode, 5, 0, 1, 4)
     v5.addWidget(p5a)
+    p5b, g5b = _make_panel("پشتیبان‌گیری و بازیابی کامل (Full JSON Backup / Restore)")
+    page.btn_backup_export_file = ActionPillButton("check", "خروجی فایل JSON", variant="emerald")
+    page.btn_backup_copy_clip = ActionPillButton("spark", "کپی بک‌آپ در کلیپ‌بورد", variant="ghost")
+    page.btn_backup_import_file = ActionPillButton("refresh", "بازیابی از فایل JSON", variant="amber")
+    page.btn_backup_paste_clip = ActionPillButton("refresh", "بازیابی از کلیپ‌بورد", variant="ghost")
+    page.backup_status_lbl = QLabel(_rtl_mix("شامل تمام کانفیگ‌ها، ساب‌ها، تنظیمات، قفل متد، DoH و حافظه یادگیری شبکه"))
+    page.backup_status_lbl.setStyleSheet("color: #9CA3AF; font-size: 11px;")
+    g5b.addWidget(page.btn_backup_export_file, 0, 0)
+    g5b.addWidget(page.btn_backup_copy_clip, 0, 1)
+    g5b.addWidget(page.btn_backup_import_file, 0, 2)
+    g5b.addWidget(page.btn_backup_paste_clip, 0, 3)
+    g5b.addWidget(page.backup_status_lbl, 1, 0, 1, 4)
+    v5.addWidget(p5b)
     v5.addStretch(1)
     tabs.addTab(tab_hw, "سخت‌افزار و بهینه‌سازی")
 
@@ -5576,9 +5686,828 @@ def _attach_pro_network_settings_hub(page) -> None:
     page.btn_hw_refresh.clicked.connect(lambda: page.hw_refresh_stats_requested.emit())
     page.btn_dns_bench.clicked.connect(lambda: page.dns_benchmark_requested.emit())
     page.btn_dns_flush.clicked.connect(lambda: page.dns_flush_requested.emit())
+    page.btn_clear_carrier_mem.clicked.connect(lambda: page.carrier_memory_clear_requested.emit())
+    page.btn_backup_export_file.clicked.connect(lambda: page.backup_export_file_requested.emit())
+    page.btn_backup_copy_clip.clicked.connect(lambda: page.backup_copy_clip_requested.emit())
+    page.btn_backup_import_file.clicked.connect(lambda: page.backup_import_file_requested.emit())
+    page.btn_backup_paste_clip.clicked.connect(lambda: page.backup_paste_clip_requested.emit())
     page.dns_benchmark_finished.connect(page._on_dns_benchmark_finished_ui)
 
     ins_at = target_v.count()
     if ins_at > 0 and target_v.itemAt(ins_at - 1).spacerItem() is not None:
         ins_at -= 1
     target_v.insertWidget(ins_at, card)
+
+
+
+
+
+class UniversalIpScannerDialog(QDialog):
+    """
+    v1.7.0 Universal Multi-Platform & Multi-Port IP Scanner Dialog:
+      - Tagged `subnets.txt` GitHub sync + 10-Datacenter dropdown
+      - Direct text + .txt/.csv file input (IP, IP:Port, CIDR, start-end, Domain+auto-SNI)
+      - Multi-Port input + quick presets + custom SNI/Host
+      - Gentle Mode (ISP Anti-Block) + manual Workers / Timeout / Probes / Delay
+      - Live Jitter (±ms) + Auto Datacenter/POP results table + one-click Clone & Copy
+    """
+
+    subnets_sync_requested = Signal(str)
+    subnets_sync_finished = Signal(bool, str, list)
+    scan_start_requested = Signal(dict)
+    scan_stop_requested = Signal()
+    scan_row_ready = Signal(dict)
+    scan_progress = Signal(int, int)
+    scan_finished = Signal(list)
+    clone_ip_requested = Signal(str, int, str)
+
+    def __init__(self, parent=None, datacenters=None, subnets_url: str = ""):
+        super().__init__(parent)
+        self._apply_win_dark_titlebar()
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import (
+            QAbstractItemView,
+            QApplication,
+            QCheckBox,
+            QComboBox,
+            QFileDialog,
+            QGridLayout,
+            QHBoxLayout,
+            QHeaderView,
+            QLabel,
+            QLineEdit,
+            QPlainTextEdit,
+            QSpinBox,
+            QTableWidget,
+            QTableWidgetItem,
+            QVBoxLayout,
+        )
+        self.setWindowTitle("اسکنر جامع IP چندپورتی و دیتاسنترها (Alan-RIP-Dpi v1.7.0)")
+        self.resize(860, 650)
+        self._file_paths = []
+        self._rows = []
+
+        self.setStyleSheet("""
+            QDialog { background: #0E121A; color: #E5E7EB; }
+            QLabel { color: #CBD5E1; font-size: 12px; }
+            QComboBox, QSpinBox, QLineEdit, QPlainTextEdit {
+                background: rgba(15, 20, 30, 0.92); color: #F3F4F6;
+                border: 1px solid rgba(255,255,255,0.12); border-radius: 9px; padding: 6px 10px;
+            }
+            QTableWidget {
+                background: rgba(10, 14, 20, 0.88); color: #E5E7EB;
+                border: 1px solid rgba(255,255,255,0.09); border-radius: 10px;
+                gridline-color: rgba(255,255,255,0.05); font-size: 11.5px;
+            }
+            QHeaderView::section {
+                background: #141925; color: #F5D06B; border: none; padding: 6px; font-weight: 700;
+            }
+            QCheckBox { color: #E5E7EB; spacing: 8px; }
+            QCheckBox::indicator {
+                width: 16px; height: 16px; border-radius: 5px;
+                border: 1px solid rgba(255,255,255,0.22); background: #101520;
+            }
+            QCheckBox::indicator:checked {
+                background: #F5D06B; border: 1px solid #F5D06B;
+            }
+        """)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        hdr = QLabel(_rtl_mix("اسکنر جامع IP چندپلتفرمی و چندپورتی (تشخیص خودکار دیتاسنتر/POP + Jitter + Gentle Mode)"))
+        hdr.setStyleSheet("color: #F5D06B; font-size: 14px; font-weight: 800;")
+        lay.addWidget(hdr)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(8)
+
+        self.dc_combo = QComboBox()
+        self.populate_datacenters(datacenters or [])
+
+        self.subnets_url_edit = QLineEdit(
+            subnets_url or "https://raw.githubusercontent.com/DrAlanK/Alan-RIP-Dpi/refs/heads/main/subnets.txt"
+        )
+        self.subnets_url_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.btn_sync_subnets = ActionPillButton("refresh", "همگام‌سازی subnets.txt", variant="ghost")
+        self.btn_add_file = ActionPillButton("spark", "افزودن فایل .txt/.csv", variant="ghost")
+
+        grid.addWidget(QLabel(_rtl_mix("دیتاسنتر (subnets.txt):")), 0, 0)
+        grid.addWidget(self.dc_combo, 0, 1)
+        grid.addWidget(self.btn_sync_subnets, 0, 2)
+        grid.addWidget(self.btn_add_file, 0, 3)
+
+        grid.addWidget(QLabel(_rtl_mix("لینک Raw گیت‌هاب:")), 1, 0)
+        grid.addWidget(self.subnets_url_edit, 1, 1, 1, 3)
+
+        self.target_text = QPlainTextEdit()
+        self.target_text.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.target_text.setFixedHeight(64)
+        self.target_text.setPlaceholderText(
+            "اختیاری (خالی = اسکن از دیتاسنتر بالا): IP / IP:Port / CIDR / start-end / Domain\n"
+            "e.g. 104.17.148.0/24  or  151.101.1.1-151.101.1.30  or  cdn.example.com"
+        )
+        grid.addWidget(QLabel(_rtl_mix("ورودی دلخواه:")), 2, 0)
+        grid.addWidget(self.target_text, 2, 1, 1, 3)
+
+        self.port_preset_combo = QComboBox()
+        for k, v in (
+            ("HTTPS (443)", "443"),
+            ("CDN TLS (6 Ports)", "443,2053,2083,2087,2096,8443"),
+            ("CDN HTTP (7 Ports)", "80,8080,8880,2052,2082,2086,2095"),
+            ("TLS + Alt (10 Ports)", "443,8443,2053,2083,2087,2096,80,8080,8880,2052"),
+        ):
+            self.port_preset_combo.addItem(k, v)
+
+        self.ports_edit = QLineEdit("443")
+        self.ports_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.sni_edit = QLineEdit("")
+        self.sni_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.sni_edit.setPlaceholderText("Optional SNI / Host (e.g. speed.cloudflare.com)")
+
+        grid.addWidget(QLabel(_rtl_mix("پریست پورت:")), 3, 0)
+        grid.addWidget(self.port_preset_combo, 3, 1)
+        grid.addWidget(QLabel(_rtl_mix("پورت‌ها (1..65535):")), 3, 2)
+        grid.addWidget(self.ports_edit, 3, 3)
+
+        grid.addWidget(QLabel(_rtl_mix("فیلد SNI / Host:")), 4, 0)
+        grid.addWidget(self.sni_edit, 4, 1)
+        self.gentle_chk = QCheckBox(_rtl_mix("حالت Gentle Mode (ضدبلاک ISP — وورکر کم + تاخیر تصادفی)"))
+        grid.addWidget(self.gentle_chk, 4, 2, 1, 2)
+
+        # Manual tuning spinboxes
+        self.spin_workers = QSpinBox()
+        self.spin_workers.setRange(1, 48)
+        self.spin_workers.setValue(16)
+        self.spin_timeout = QSpinBox()
+        self.spin_timeout.setRange(350, 6000)
+        self.spin_timeout.setSingleStep(100)
+        self.spin_timeout.setSuffix(" ms")
+        self.spin_timeout.setValue(1200)
+        self.spin_probes = QSpinBox()
+        self.spin_probes.setRange(1, 10)
+        self.spin_probes.setValue(3)
+        self.spin_delay = QSpinBox()
+        self.spin_delay.setRange(0, 2000)
+        self.spin_delay.setSingleStep(50)
+        self.spin_delay.setSuffix(" ms")
+        self.spin_delay.setValue(0)
+
+        tune_row = QHBoxLayout()
+        tune_row.setSpacing(8)
+        for lbl_t, w_t in (
+            ("Worker:", self.spin_workers),
+            ("Timeout:", self.spin_timeout),
+            ("Probe/IP:", self.spin_probes),
+            ("Delay:", self.spin_delay),
+        ):
+            tune_row.addWidget(QLabel(lbl_t))
+            tune_row.addWidget(w_t)
+        grid.addLayout(tune_row, 5, 0, 1, 4)
+        lay.addLayout(grid)
+
+        # Controls bar
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(8)
+        self.btn_start = ActionPillButton("spark", "شروع اسکن جامع IP", variant="amber")
+        self.btn_stop = ActionPillButton("refresh", "توقف", variant="ghost")
+        self.btn_clone = ActionPillButton("check", "کلون روی کانفیگ فعال", variant="emerald")
+        self.btn_copy = ActionPillButton("check", "کپی IP:Port", variant="ghost")
+        self.btn_stop.setEnabled(False)
+        ctrl_row.addWidget(self.btn_start, 1)
+        ctrl_row.addWidget(self.btn_stop)
+        ctrl_row.addWidget(self.btn_clone)
+        ctrl_row.addWidget(self.btn_copy)
+        lay.addLayout(ctrl_row)
+
+        self.status_lbl = QLabel(_rtl_mix("آماده اسکن — دیتاسنتر را انتخاب کنید یا IP/CIDR/فایل وارد کنید."))
+        self.status_lbl.setStyleSheet("color: #34D399; font-size: 11.5px; font-weight: 600;")
+        lay.addWidget(self.status_lbl)
+
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["IP:Port", "دیتاسنتر / POP", "پینگ (ms)", "Jitter (±ms)", "Loss %", "TLS"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for ci in (2, 3, 4, 5):
+            hh.setSectionResizeMode(ci, QHeaderView.ResizeMode.ResizeToContents)
+        lay.addWidget(self.table, 1)
+
+        # Internal wiring
+        self.port_preset_combo.currentIndexChanged.connect(
+            lambda _i: self.ports_edit.setText(str(self.port_preset_combo.currentData() or "443"))
+        )
+        self.gentle_chk.toggled.connect(self._on_gentle_toggled)
+        self.btn_sync_subnets.clicked.connect(self._on_sync_clicked)
+        self.btn_add_file.clicked.connect(self._on_browse_files)
+        self.btn_start.clicked.connect(self._on_start_clicked)
+        self.btn_stop.clicked.connect(lambda: self.scan_stop_requested.emit())
+        self.btn_clone.clicked.connect(self._on_clone_clicked)
+        self.btn_copy.clicked.connect(self._on_copy_clicked)
+
+        self.subnets_sync_finished.connect(self._on_sync_done_ui)
+        self.scan_row_ready.connect(self._append_row_ui)
+        self.scan_progress.connect(self._on_progress_ui)
+        self.scan_finished.connect(self._on_scan_done_ui)
+
+
+    def _apply_win_dark_titlebar(self) -> None:
+        if os.name != 'nt':
+            return
+        try:
+            import ctypes
+            hwnd = int(self.winId())
+            val = ctypes.c_int(1)
+            dwm = ctypes.windll.dwmapi
+            for attr in (20, 19):
+                dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
+        except Exception:
+            pass
+
+    def populate_datacenters(self, dc_list: list) -> None:
+        self.dc_combo.clear()
+        for item in (dc_list or []):
+            if isinstance(item, dict):
+                tag = str(item.get("tag") or "").upper()
+                cnt = int(item.get("cidr_count") or 0)
+                if tag:
+                    self.dc_combo.addItem(f"{tag} ({cnt} CIDR)", tag)
+        if self.dc_combo.count() == 0:
+            for tag in ("CLOUDFLARE", "AKAMAI", "FASTLY_RAILWAY", "CLOUDFRONT", "GCORE", "ARVAN", "EDGIO", "BUNNY", "GOOGLE_GCP", "AZURE"):
+                self.dc_combo.addItem(tag, tag)
+
+    def _on_gentle_toggled(self, checked: bool) -> None:
+        if checked:
+            self.spin_workers.setValue(min(4, self.spin_workers.value()))
+            self.spin_delay.setValue(max(200, self.spin_delay.value()))
+
+    def _on_sync_clicked(self) -> None:
+        self.btn_sync_subnets.setEnabled(False)
+        self.status_lbl.setText(_rtl_mix("در حال دریافت و پارس subnets.txt از گیت‌هاب..."))
+        self.subnets_sync_requested.emit(self.subnets_url_edit.text().strip())
+
+    def _on_sync_done_ui(self, ok: bool, msg: str, dc_list: list) -> None:
+        self.btn_sync_subnets.setEnabled(True)
+        if dc_list:
+            self.populate_datacenters(dc_list)
+        self.status_lbl.setText(_rtl_mix(msg))
+
+    def _on_browse_files(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+        files, _ = QFileDialog.getOpenFileNames(self, "انتخاب فایل لیست IP (.txt / .csv)", "", "IP Lists (*.txt *.csv);;All Files (*.*)")
+        if files:
+            self._file_paths = list(files)
+            names = ", ".join(os.path.basename(f) for f in files[:3])
+            self.status_lbl.setText(_rtl_mix(f"فایل انتخاب شد: {names} ({len(files)} فایل)"))
+
+    def _on_start_clicked(self) -> None:
+        self.table.setRowCount(0)
+        self._rows = []
+        self.btn_start.setEnabled(False)
+        self.btn_stop.setEnabled(True)
+        opts = {
+            "raw_text": self.target_text.toPlainText().strip(),
+            "file_paths": list(self._file_paths),
+            "datacenter_tag": str(self.dc_combo.currentData() or "CLOUDFLARE"),
+            "ports_spec": self.ports_edit.text().strip() or "443",
+            "sni_override": self.sni_edit.text().strip(),
+            "workers": int(self.spin_workers.value()),
+            "timeout_ms": int(self.spin_timeout.value()),
+            "probes_per_ip": int(self.spin_probes.value()),
+            "delay_ms": int(self.spin_delay.value()),
+            "gentle_mode": bool(self.gentle_chk.isChecked()),
+            "max_ips": 60,
+        }
+        self.status_lbl.setText(_rtl_mix("اسکن جامع IP در حال اجراست..."))
+        self.scan_start_requested.emit(opts)
+
+    def _append_row_ui(self, row: dict) -> None:
+        from PySide6.QtWidgets import QTableWidgetItem
+        self._rows.append(row)
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        vals = [
+            str(row.get("endpoint") or ""),
+            str(row.get("dc_label") or row.get("datacenter") or "UNKNOWN"),
+            f"{row.get('avg_ms', -1)} ms",
+            f"±{row.get('jitter_ms', 0)} ms",
+            f"{row.get('loss_pct', 0)}%",
+            "✓ TLS" if row.get("tls_ok") else "TCP",
+        ]
+        for ci, v in enumerate(vals):
+            self.table.setItem(r, ci, QTableWidgetItem(v))
+
+    def _on_progress_ui(self, done: int, total: int) -> None:
+        self.status_lbl.setText(_rtl_mix(f"پیشرفت اسکن: {done} از {total} | پاسخگو: {len(self._rows)}"))
+
+    def _on_scan_done_ui(self, ranked: list) -> None:
+        self.btn_start.setEnabled(True)
+        self.btn_stop.setEnabled(False)
+        if isinstance(ranked, list) and ranked:
+            self.table.setRowCount(0)
+            self._rows = []
+            for row in ranked:
+                self._append_row_ui(row)
+        self.status_lbl.setText(_rtl_mix(f"اسکن پایان یافت — {len(self._rows)} اندپوینت سالم و مرتب‌شده."))
+
+    def _selected_row(self):
+        idx = self.table.currentRow()
+        if 0 <= idx < len(self._rows):
+            return self._rows[idx]
+        return self._rows[0] if self._rows else None
+
+    def _on_clone_clicked(self) -> None:
+        row = self._selected_row()
+        if not row:
+            return
+        self.clone_ip_requested.emit(str(row.get("ip") or ""), int(row.get("port") or 443), str(row.get("dc_label") or ""))
+        self.status_lbl.setText(_rtl_mix(f"درخواست کلون IP تمیز ({row.get('ip')}) روی کانفیگ فعال ارسال شد."))
+
+    def _on_copy_clicked(self) -> None:
+        from PySide6.QtWidgets import QApplication
+        row = self._selected_row()
+        if not row:
+            return
+        ep = str(row.get("endpoint") or row.get("ip") or "")
+        QApplication.clipboard().setText(ep)
+        self.status_lbl.setText(_rtl_mix(f"کپی شد در کلیپ‌بورد: {ep}"))
+
+
+class HomeLocationHubDialog(QDialog):
+    """
+    Compact Dark/Gold Liquid Glass 3-Tab Hub opened from the Home control bar:
+      - Tab 1: Locations (Countries + Cloud Repo Refresh)
+      - Tab 2: Protocol & Transport Filter (XHTTP, WS, gRPC, Reality, TLS, TCP, VLESS/VMess/Trojan/SS)
+      - Tab 3: 4-Line Parallel Real Repo SpeedTest (Ping + DL + UL + one-click connect)
+    Keeps HomePage 100% uncluttered with zero vertical squishing.
+    """
+
+    location_selected = Signal(str)
+    repo_refresh_requested = Signal()
+    protocol_filter_changed = Signal(str)
+    repo_speedtest_requested = Signal()
+    repo_speedtest_stop_requested = Signal()
+    repo_speed_row_ready = Signal(dict)
+    repo_speed_finished = Signal(list)
+    repo_speed_connect_requested = Signal(str, str)
+    locations_synced = Signal(list, str, list, str)
+
+    def __init__(self, parent=None, locations=None, selected_loc: str = "AUTO", protocols=None, selected_proto: str = "ALL"):
+        super().__init__(parent)
+        self._apply_win_dark_titlebar()
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import (
+            QAbstractItemView,
+            QComboBox,
+            QHBoxLayout,
+            QHeaderView,
+            QLabel,
+            QTableWidget,
+            QTableWidgetItem,
+            QTabWidget,
+            QVBoxLayout,
+            QWidget,
+        )
+        self.setWindowTitle("مرکز موقعیت، پروتکل و تست سرعت مخزن")
+        self.resize(700, 440)
+        self._repo_spd_rows = []
+        self._active_proto = str(selected_proto or "ALL").upper()
+
+        self.setStyleSheet("""
+            QDialog { background: #0E121A; color: #E5E7EB; }
+            QLabel { color: #CBD5E1; font-size: 12px; background: transparent; }
+            QComboBox {
+                background: rgba(15, 20, 30, 0.92); color: #F3F4F6;
+                border: 1px solid rgba(255,255,255,0.12); border-radius: 9px; padding: 6px 10px;
+            }
+            QTableWidget {
+                background: rgba(10, 14, 20, 0.88); color: #E5E7EB;
+                border: 1px solid rgba(255,255,255,0.09); border-radius: 10px;
+                gridline-color: rgba(255,255,255,0.05); font-size: 11.5px;
+            }
+            QHeaderView::section {
+                background: #141925; color: #F5D06B; border: none; padding: 6px; font-weight: 700;
+            }
+        """)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        hdr = QLabel(_rtl_mix("مرکز هوشمند مخزن ابری — انتخاب کشور، فیلتر پروتکل و تست سرعت ۴ لاین"))
+        hdr.setStyleSheet("color: #F5D06B; font-size: 13.5px; font-weight: 800;")
+        lay.addWidget(hdr)
+
+        tabs = QTabWidget(self)
+        self.hub_tabs = tabs
+        tabs.setDocumentMode(True)
+        tabs.tabBar().setExpanding(True)
+        tabs.setStyleSheet("""
+            QTabWidget::pane {
+                border: 1px solid rgba(255,255,255,0.08); border-radius: 12px;
+                background: rgba(12,16,23,0.65); padding: 12px; margin-top: 6px;
+            }
+            QTabBar::tab {
+                background: rgba(255,255,255,0.04); color: #9CA3AF; padding: 8px 12px;
+                margin: 0px 3px; border: 1px solid rgba(255,255,255,0.06); border-radius: 9px;
+                font-weight: 700; font-size: 11.5px;
+            }
+            QTabBar::tab:selected {
+                background: rgba(245,208,107,0.16); color: #F5D06B;
+                border: 1px solid rgba(245,208,107,0.52);
+            }
+        """)
+
+        # Tab 1: Locations
+        t_loc = QWidget()
+        v1 = QVBoxLayout(t_loc)
+        v1.setSpacing(10)
+        r1 = QHBoxLayout()
+        r1.setSpacing(8)
+        self.loc_combo = QComboBox()
+        self.btn_refresh_repo = ActionPillButton("refresh", "بروزرسانی مخزن ابری", variant="ghost")
+        r1.addWidget(QLabel(_rtl_mix("کشور مقصد:")))
+        r1.addWidget(self.loc_combo, 1)
+        r1.addWidget(self.btn_refresh_repo)
+        v1.addLayout(r1)
+        self.loc_status = QLabel(_rtl_mix("انتخاب کشور بلافاصله روی حالت اتصال خودکار اعمال می‌شود."))
+        self.loc_status.setStyleSheet("color: #9CA3AF; font-size: 11.5px;")
+        v1.addWidget(self.loc_status)
+        v1.addStretch(1)
+        tabs.addTab(t_loc, "موقعیت‌ها")
+
+        # Tab 2: Protocol & Transport Filter
+        t_proto = QWidget()
+        v2 = QVBoxLayout(t_proto)
+        v2.setSpacing(10)
+        self.proto_flow = JustifiedFlowLayout(h_spacing=8, v_spacing=8, justify=False)
+        self.proto_buttons = {}
+        for key_p, title_p in (
+            ("ALL", "همه"),
+            ("XHTTP", "XHTTP"),
+            ("WS", "WS"),
+            ("GRPC", "gRPC"),
+            ("REALITY", "Reality"),
+            ("TLS", "TLS"),
+            ("TCP", "TCP"),
+            ("VLESS", "VLESS"),
+            ("VMESS", "VMess"),
+            ("TROJAN", "Trojan"),
+            ("SS", "SS"),
+        ):
+            btn_p = ActionPillButton(
+                "spark" if key_p == self._active_proto else "check",
+                title_p,
+                variant="amber" if key_p == self._active_proto else "ghost",
+            )
+            btn_p.clicked.connect(lambda _c=False, k=key_p: self._on_proto_clicked(k))
+            self.proto_buttons[key_p] = btn_p
+            self.proto_flow.addWidget(btn_p)
+        v2.addLayout(self.proto_flow)
+        self.proto_status = QLabel(_rtl_mix(f"فیلتر فعال مخزن: {self._active_proto}"))
+        self.proto_status.setStyleSheet("color: #34D399; font-size: 11.5px; font-weight: 600;")
+        v2.addWidget(self.proto_status)
+        v2.addStretch(1)
+        tabs.addTab(t_proto, "پروتکل و ترنسپورت")
+
+        # Tab 3: 4-Line Parallel Real Repo SpeedTest
+        t_spd = QWidget()
+        v3 = QVBoxLayout(t_spd)
+        v3.setSpacing(8)
+        top3 = QHBoxLayout()
+        top3.setSpacing(8)
+        self.btn_spd_start = ActionPillButton("spark", "شروع تست سرعت مخزن (۴ لاین)", variant="amber")
+        self.btn_spd_stop = ActionPillButton("refresh", "توقف", variant="ghost")
+        self.btn_spd_connect = ActionPillButton("check", "اتصال به ردیف انتخابی", variant="emerald")
+        self.btn_spd_stop.setEnabled(False)
+        top3.addWidget(self.btn_spd_start, 1)
+        top3.addWidget(self.btn_spd_stop)
+        top3.addWidget(self.btn_spd_connect)
+        v3.addLayout(top3)
+
+        self.spd_table = QTableWidget(0, 6)
+        self.spd_table.setHorizontalHeaderLabels(["سرور", "کشور", "پروتکل", "پینگ", "↓ دانلود", "↑ آپلود"])
+        self.spd_table.verticalHeader().setVisible(False)
+        self.spd_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.spd_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.spd_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        hh = self.spd_table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for ci in (1, 2, 3, 4, 5):
+            hh.setSectionResizeMode(ci, QHeaderView.ResizeMode.ResizeToContents)
+        v3.addWidget(self.spd_table, 1)
+        tabs.addTab(t_spd, "تست سرعت مخزن")
+
+        lay.addWidget(tabs, 1)
+
+        self.sync_locations(locations or [], selected_loc)
+        self.sync_protocols(protocols or [], selected_proto)
+
+        self.loc_combo.currentIndexChanged.connect(self._on_loc_changed)
+        self.btn_refresh_repo.clicked.connect(self._on_refresh_clicked)
+        self.btn_spd_start.clicked.connect(self._on_spd_start)
+        self.btn_spd_stop.clicked.connect(lambda: self.repo_speedtest_stop_requested.emit())
+        self.btn_spd_connect.clicked.connect(self._on_spd_connect)
+        self.spd_table.cellDoubleClicked.connect(lambda _r, _c: self._on_spd_connect())
+        self.repo_speed_row_ready.connect(self._append_spd_row_ui)
+        self.repo_speed_finished.connect(self._on_spd_finished_ui)
+        self.locations_synced.connect(self._on_locations_synced_ui)
+
+    def _apply_win_dark_titlebar(self) -> None:
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            hwnd = int(self.winId())
+            val = ctypes.c_int(1)
+            dwm = ctypes.windll.dwmapi
+            for attr in (20, 19):
+                dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
+        except Exception:
+            pass
+
+    def sync_locations(self, locations: list, selected_code: str = "AUTO") -> None:
+        self.loc_combo.blockSignals(True)
+        self.loc_combo.clear()
+        self.loc_combo.addItem(_rtl_mix("خودکار — سریع‌ترین کشور"), "AUTO")
+        for loc in (locations or []):
+            if isinstance(loc, dict):
+                code = str(loc.get("code") or loc.get("country_code") or "").strip().upper()
+                name = str(loc.get("name_fa") or loc.get("name") or code).strip()
+                cnt = int(loc.get("count") or 0)
+                if code and code != "AUTO":
+                    self.loc_combo.addItem(_rtl_mix(f"{name} ({code}) — {cnt}"), code)
+        idx = self.loc_combo.findData(str(selected_code or "AUTO").upper())
+        self.loc_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.loc_combo.blockSignals(False)
+
+    def sync_protocols(self, proto_items: list, active_key: str = "ALL") -> None:
+        self._active_proto = str(active_key or "ALL").upper()
+        cnt_map = {str(x.get("key") or "").upper(): int(x.get("count") or 0) for x in (proto_items or []) if isinstance(x, dict)}
+        for k, btn in self.proto_buttons.items():
+            base = "همه" if k == "ALL" else k
+            c = cnt_map.get(k, 0)
+            if hasattr(btn, "set_label_text"):
+                btn.set_label_text(f"{base} ({c})" if c > 0 else base)
+        self.proto_status.setText(_rtl_mix(f"فیلتر فعال مخزن: {self._active_proto}"))
+
+    def _on_loc_changed(self, _idx: int) -> None:
+        code = str(self.loc_combo.currentData() or "AUTO")
+        self.location_selected.emit(code)
+        self.loc_status.setText(_rtl_mix(f"کشور مقصد روی {code} تنظیم شد."))
+
+    def _on_refresh_clicked(self) -> None:
+        self.btn_refresh_repo.setEnabled(False)
+        self.loc_status.setText(_rtl_mix("در حال بروزرسانی مخزن ابری از گیت‌هاب..."))
+        self.repo_refresh_requested.emit()
+
+    def _on_locations_synced_ui(self, locs: list, sel_loc: str, protos: list, sel_p: str) -> None:
+        self.btn_refresh_repo.setEnabled(True)
+        self.sync_locations(locs, sel_loc)
+        self.sync_protocols(protos, sel_p)
+        self.loc_status.setText(_rtl_mix("مخزن ابری با موفقیت بروزرسانی شد."))
+
+    def _on_proto_clicked(self, key: str) -> None:
+        self._active_proto = str(key or "ALL").upper()
+        self.proto_status.setText(_rtl_mix(f"فیلتر فعال مخزن: {self._active_proto}"))
+        self.protocol_filter_changed.emit(self._active_proto)
+
+    def _on_spd_start(self) -> None:
+        self.spd_table.setRowCount(0)
+        self._repo_spd_rows = []
+        self.btn_spd_start.setEnabled(False)
+        self.btn_spd_stop.setEnabled(True)
+        self.repo_speedtest_requested.emit()
+
+    def _append_spd_row_ui(self, row: dict) -> None:
+        from PySide6.QtWidgets import QTableWidgetItem
+        if not isinstance(row, dict):
+            return
+        self._repo_spd_rows.append(row)
+        r_idx = self.spd_table.rowCount()
+        self.spd_table.insertRow(r_idx)
+        vals = [
+            str(row.get("name") or "Repo Node"),
+            str(row.get("country_code") or "GL"),
+            str(row.get("protocol") or "-"),
+            f"{int(row.get('ping_ms') or 0)} ms",
+            f"↓ {row.get('dl_kbps', 0)} KB/s",
+            f"↑ {row.get('ul_kbps', 0)} KB/s",
+        ]
+        for ci, v in enumerate(vals):
+            self.spd_table.setItem(r_idx, ci, QTableWidgetItem(v))
+
+    def _on_spd_finished_ui(self, rows: list) -> None:
+        self.btn_spd_start.setEnabled(True)
+        self.btn_spd_stop.setEnabled(False)
+        if isinstance(rows, list) and rows:
+            self.spd_table.setRowCount(0)
+            self._repo_spd_rows = []
+            for r in rows:
+                self._append_spd_row_ui(r)
+
+    def _on_spd_connect(self) -> None:
+        cur = self.spd_table.currentRow()
+        if cur < 0 or cur >= len(self._repo_spd_rows):
+            if self._repo_spd_rows:
+                cur = 0
+            else:
+                return
+        item = self._repo_spd_rows[cur]
+        self.repo_speed_connect_requested.emit(str(item.get("uri") or ""), str(item.get("name") or ""))
+        self.accept()
+
+
+def _find_layout_owning_widget(root_layout, target_widget):
+    if root_layout is None or target_widget is None:
+        return None
+    for i in range(root_layout.count()):
+        it = root_layout.itemAt(i)
+        if it is None:
+            continue
+        if it.widget() is target_widget:
+            return root_layout
+        sub = it.layout()
+        if sub is not None:
+            found = _find_layout_owning_widget(sub, target_widget)
+            if found is not None:
+                return found
+    return None
+
+
+def _attach_v170_home_hub(page) -> None:
+    """
+    Zero-bloat HomePage integration (ZERO extra vertical height):
+      1) Adds a subtle inline E2E Ping button right inside the existing 'پینگ واقعی' telemetry card.
+      2) Places a single compact 'مرکز مخزن و سرعت' pill button in the empty left half of Row 2
+         of the existing bottom control NeuCard to launch the 3-tab HomeLocationHubDialog.
+    """
+    if hasattr(page, "btn_open_home_hub"):
+        return
+    from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
+
+    # 1. Embed subtle E2E Ping trigger inside the existing 'پینگ واقعی' CompactTelemetryCard
+    ping_card = None
+    cards = page.findChildren(CompactTelemetryCard)
+    for c in cards:
+        for lbl in c.findChildren(QLabel):
+            t_low = (lbl.text() or "").lower()
+            if "پینگ" in t_low or "ping" in t_low:
+                ping_card = c
+                break
+        if ping_card is not None:
+            break
+    if ping_card is None and len(cards) >= 2:
+        ping_card = cards[1]
+
+    if ping_card is not None:
+        page._e2e_ping_value_lbl = None
+        for attr in ("value_lbl", "val_lbl", "lbl_value", "_value_label", "metric_lbl"):
+            cand = getattr(ping_card, attr, None)
+            if isinstance(cand, QLabel):
+                page._e2e_ping_value_lbl = cand
+                break
+        if page._e2e_ping_value_lbl is None:
+            for lbl in ping_card.findChildren(QLabel):
+                if (lbl.text() or "").strip() in ("---", "--", "0 ms", "-"):
+                    page._e2e_ping_value_lbl = lbl
+                    break
+
+        page.btn_home_e2e_ping = VectorIconButton("refresh", 24)
+        page.btn_home_e2e_ping.setFixedSize(24, 24)
+        page.btn_home_e2e_ping.setToolTip("تست پینگ واقعی تونل (E2E)")
+        page.btn_home_e2e_ping.clicked.connect(lambda: page.home_e2e_ping_requested.emit())
+
+        c_lay = ping_card.layout()
+        placed_ping = False
+        if c_lay is not None:
+            for i in range(c_lay.count()):
+                sub = c_lay.itemAt(i).layout()
+                if isinstance(sub, QHBoxLayout):
+                    sub.addWidget(page.btn_home_e2e_ping)
+                    placed_ping = True
+                    break
+            if not placed_ping:
+                c_lay.addWidget(page.btn_home_e2e_ping)
+        page.home_e2e_ping_finished.connect(page._on_home_e2e_ping_ui)
+
+    # 2. Place compact 'مرکز مخزن و سرعت' button in the empty left area of Row 2 of the existing control card
+    page.btn_open_home_hub = ActionPillButton("spark", "مرکز مخزن و سرعت", variant="ghost")
+    page.btn_open_home_hub.clicked.connect(lambda: page.open_home_hub_requested.emit())
+
+    placed_hub = False
+    toggles = page.findChildren(AnimatedToggleSwitch)
+    if toggles:
+        # Walk up from first toggle switch to its enclosing NeuCard
+        cur = toggles[0].parentWidget()
+        ctrl_card = None
+        while cur is not None and cur is not page:
+            if isinstance(cur, NeuCard):
+                ctrl_card = cur
+                break
+            cur = cur.parentWidget()
+        if ctrl_card is not None and isinstance(ctrl_card.layout(), QVBoxLayout):
+            cv = ctrl_card.layout()
+            # Row 2 (switches row) is the last QHBoxLayout inside the control card
+            target_row = None
+            for i in range(cv.count() - 1, -1, -1):
+                sub = cv.itemAt(i).layout()
+                if isinstance(sub, QHBoxLayout):
+                    target_row = sub
+                    break
+            if target_row is not None:
+                target_row.addWidget(page.btn_open_home_hub)
+                placed_hub = True
+
+    if not placed_hub:
+        # Safe fallback: put beside the existing refresh button or in page layout
+        for btn in page.findChildren(ActionPillButton):
+            if "پینگ" in (btn.text() or ""):
+                ow = _find_layout_owning_widget(page.layout(), btn)
+                if isinstance(ow, QHBoxLayout):
+                    ow.addWidget(page.btn_open_home_hub)
+                    placed_hub = True
+                    break
+    if not placed_hub and page.layout() is not None:
+        page.layout().addWidget(page.btn_open_home_hub)
+
+
+def _attach_v170_lab_scanner_button(page) -> None:
+    """
+    Embeds the Universal Multi-Port IP Scanner button INSIDE the 'رادار IP تمیز' tab toolbar
+    (NEVER in LabPage's top header!) and synchronizes its visibility with the Radar tab.
+    """
+    if hasattr(page, "btn_open_universal_ip_scanner"):
+        return
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton, QStackedWidget, QVBoxLayout, QWidget
+
+    page.btn_open_universal_ip_scanner = ActionPillButton(
+        "spark", _rtl_mix("اسکنر چندپورتی و \u2066Subnets.txt\u2069"), variant="amber"
+    )
+    page.btn_open_universal_ip_scanner.clicked.connect(lambda: page.open_universal_ip_scanner_requested.emit())
+
+    # Strategy 1: Locate an existing radar button via attribute names on LabPage
+    radar_anchor_btn = None
+    radar_container = None
+    for attr_name, val in vars(page).items():
+        low = attr_name.lower()
+        if "radar" not in low:
+            continue
+        if isinstance(val, (ActionPillButton, QPushButton)) and radar_anchor_btn is None:
+            radar_anchor_btn = val
+        elif isinstance(val, QWidget) and any(k in low for k in ("page", "tab", "panel", "box", "card", "bar", "ctrl", "controls")):
+            if radar_container is None:
+                radar_container = val
+
+    # Strategy 2: Check QStackedWidget index 1 (Clean IP Radar page) if attributes didn't match
+    if radar_anchor_btn is None and radar_container is None:
+        for stk in page.findChildren(QStackedWidget):
+            if stk.count() >= 2:
+                cand_w = stk.widget(1)
+                if cand_w is not None:
+                    radar_container = cand_w
+                    btns = cand_w.findChildren(ActionPillButton)
+                    if btns:
+                        radar_anchor_btn = btns[0]
+                    break
+
+    # Strategy 3: Search ActionPillButtons by Persian radar text
+    if radar_anchor_btn is None:
+        for b in page.findChildren(ActionPillButton):
+            txt = b.text() or ""
+            if any(k in txt for k in ("رادار", "IP تمیز", "اسکن IP", "اعمال IP")):
+                radar_anchor_btn = b
+                break
+
+    placed = False
+    if radar_anchor_btn is not None:
+        parent_w = radar_anchor_btn.parentWidget()
+        if parent_w is not None and parent_w.layout() is not None:
+            owner_lay = _find_layout_owning_widget(parent_w.layout(), radar_anchor_btn)
+            if owner_lay is not None:
+                owner_lay.addWidget(page.btn_open_universal_ip_scanner)
+                placed = True
+
+    if (not placed) and radar_container is not None and radar_container.layout() is not None:
+        r_lay = radar_container.layout()
+        # Look for an existing horizontal/flow toolbar layout inside the radar tab
+        for i in range(r_lay.count()):
+            sub = r_lay.itemAt(i).layout()
+            if isinstance(sub, (QHBoxLayout, JustifiedFlowLayout)):
+                sub.addWidget(page.btn_open_universal_ip_scanner)
+                placed = True
+                break
+        if not placed:
+            r_lay.insertWidget(0, page.btn_open_universal_ip_scanner)
+            placed = True
+
+    # Keep reference to radar anchor so _on_mode_switched can mirror visibility if shared container
+    page._v170_radar_anchor_btn = radar_anchor_btn
+    if radar_anchor_btn is not None and radar_anchor_btn.parentWidget() is page:
+        page.btn_open_universal_ip_scanner.setVisible(radar_anchor_btn.isVisible())

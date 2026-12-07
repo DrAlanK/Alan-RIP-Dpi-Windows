@@ -262,6 +262,11 @@ class AlanAutoPilotEngine:
                 keepalive_sec=int(getattr(s, "tcp_keepalive_sec", 30) or 30),
                 idle_timeout=int(getattr(s, "xray_conn_idle_sec", 180) or 180),
             )
+            if hasattr(self, 'bridge') and hasattr(self.bridge, 'configure_v170_acceleration'):
+                self.bridge.configure_v170_acceleration(
+                    warm_pool=bool(getattr(s, 'warm_pool_enabled', True)),
+                    racing=bool(getattr(s, 'racing_enabled', True)),
+                )
         except Exception:
             pass
 
@@ -559,8 +564,55 @@ class AlanAutoPilotEngine:
             self._push_telemetry()
             return ok, msg
 
-    @staticmethod
-    def _replace_uri_endpoint_ip(uri: str, new_ip: str) -> str:
+    @classmethod
+    def _replace_uri_endpoint_ip(cls, uri: str, new_ip: str, *args, **kwargs) -> str:
+        """Preserves original host & sni on VLESS/VMess/Trojan/XHTTP/WS/gRPC before swapping address to Clean IP."""
+        raw = str(uri or '').strip()
+        ip_s = str(new_ip or '').strip()
+        if not raw or not ip_s:
+            return raw
+        low = raw.lower()
+        if low.startswith(('vless://', 'trojan://')):
+            try:
+                frag = ''
+                main = raw
+                if '#' in raw:
+                    main, frag = raw.split('#', 1)
+                p = urllib.parse.urlsplit(main)
+                orig_h = (p.hostname or '').strip()
+                q_pairs = urllib.parse.parse_qsl(p.query, keep_blank_values=True)
+                q_keys = {k.lower() for k, _ in q_pairs}
+                if orig_h and not re.match(r'^\d+\.\d+\.\d+\.\d+$', orig_h):
+                    if 'sni' not in q_keys and 'servername' not in q_keys:
+                        q_pairs.append(('sni', orig_h))
+                    if 'host' not in q_keys:
+                        q_pairs.append(('host', orig_h))
+                userinfo = p.username or ''
+                if p.password:
+                    userinfo = f'{userinfo}:{p.password}'
+                host_fmt = f'[{ip_s}]' if ':' in ip_s else ip_s
+                netloc = f'{userinfo}@{host_fmt}' if userinfo else host_fmt
+                if p.port:
+                    netloc = f'{netloc}:{p.port}'
+                rebuilt = urllib.parse.urlunsplit((p.scheme, netloc, p.path, urllib.parse.urlencode(q_pairs), frag))
+                return rebuilt
+            except Exception:
+                pass
+        elif low.startswith('vmess://'):
+            try:
+                b = raw[8:].split('#', 1)[0].strip().replace('-', '+').replace('_', '/')
+                js = json.loads(base64.b64decode(b + '=' * ((-len(b)) % 4)).decode('utf-8', errors='ignore'))
+                orig_add = str(js.get('add') or '').strip()
+                if orig_add and not re.match(r'^\d+\.\d+\.\d+\.\d+$', orig_add):
+                    if not js.get('host'): js['host'] = orig_add
+                    if not js.get('sni'): js['sni'] = orig_add
+                js['add'] = ip_s
+                return 'vmess://' + base64.b64encode(json.dumps(js, separators=(',', ':')).encode('utf-8')).decode('ascii')
+            except Exception:
+                pass
+        return cls._replace_uri_endpoint_ip_orig(uri, new_ip, *args, **kwargs)
+
+    def _replace_uri_endpoint_ip_orig(uri: str, new_ip: str) -> str:
         clean_ip = (new_ip or "").strip()
         if not clean_ip:
             return uri
@@ -805,7 +857,19 @@ class AlanAutoPilotEngine:
             ordered.insert(0, cv)
         return ordered + [direct_vec]
 
-    def build_vector_plan(self, node: ProfileNode) -> List[BypassVector]:
+    def build_vector_plan(self, *args, **kwargs):
+        base_plan = self._build_vector_plan_v16_orig(*args, **kwargs)
+        strict = bool(getattr(self.settings, 'strict_method_lock', False))
+        locked_v = str(getattr(self.settings, 'locked_vector_id', '') or '').strip()
+        if not strict and not bool(getattr(self.settings, 'carrier_memory_enabled', True)):
+            return base_plan
+        act_node = getattr(self, '_active_runtime_node', None)
+        cached_v = str(getattr(act_node, 'cached_vector_id', '') or '') if act_node is not None else ''
+        return self._get_carrier_memory().rank_vector_plan(
+            base_plan, cached_vector_id=cached_v, strict_lock=strict, locked_vector_id=locked_v
+        )
+
+    def _build_vector_plan_v16_orig(self, node: ProfileNode) -> List[BypassVector]:
         if not self.settings.autopilot_enabled:
             return [find_vector(self.settings.manual_vector_id)]
         return self._build_vector_plan(node, self.settings.engine_mode)
@@ -3311,6 +3375,7 @@ class AlanAutoPilotEngine:
         self._run_hunt_best_pipeline(gen_id)
 
     def request_connect(self, uri: str = ""):
+        self.flush_all_dns_caches(include_os=False)
         if self.snapshot.is_connecting and (not uri):
             self.request_disconnect()
             return
@@ -3756,6 +3821,14 @@ class AlanAutoPilotEngine:
                 if cc:
                     self.emit_log(f"[GeoIP] Egress IP: {ip_only} | Country: {c_en} ({cc})")
                     self._start_connection_watchdog(gen_id)
+                    try:
+                        _b = getattr(self, 'bridge', None)
+                        _vid = str(getattr(self.snapshot, 'active_vector_id', '') or getattr(self.snapshot, 'vector_id', '') or getattr(_b, 'vector_id', '') or '')
+                        _lat = float(getattr(self.snapshot, 'ping_ms', 0) or 0)
+                        _cip = str(getattr(_b, 'remote_host', '') or '')
+                        self.record_connected_vector_learning(getattr(self, '_active_runtime_node', None), _vid, latency_ms=_lat, clean_ip=_cip)
+                    except Exception:
+                        pass
 
         threading.Thread(target=_post_connect_tun_and_geo, daemon=True).start()
 
@@ -4049,6 +4122,12 @@ class AlanAutoPilotEngine:
             return f"خطا در پاکسازی کش DNS: {exc}"
 
     def _start_connection_watchdog(self, gen_id: int) -> None:
+        """
+        v1.7.0 Passive Traffic-Aware Watchdog:
+          - Checks real rxDelta >= 2KB before sending any probe (zero unnecessary overhead).
+          - Stable interval: 60s; Unstable interval: 10s.
+          - Respects Strict Method Lock during Auto-Heal.
+        """
         if not bool(getattr(self.settings, "watchdog_enabled", True)):
             return
         if getattr(self, "_watchdog_gen", -1) == gen_id:
@@ -4056,45 +4135,56 @@ class AlanAutoPilotEngine:
         self._watchdog_gen = gen_id
 
         def _wd_loop():
-            import requests
             fails = 0
+            last_rx = 0
+            if hasattr(self, "bridge") and hasattr(self.bridge, "get_traffic_counters"):
+                last_rx, _ = self.bridge.get_traffic_counters()
+
             while not self._is_op_cancelled(gen_id) and self.snapshot.is_connected:
-                iv = max(10, min(120, int(getattr(self.settings, "watchdog_interval_sec", 25) or 25)))
-                for _ in range(iv):
+                wait_sec = 10 if fails > 0 else max(30, min(120, int(getattr(self.settings, "watchdog_interval_sec", 60) or 60)))
+                for _ in range(wait_sec):
                     if self._is_op_cancelled(gen_id) or not self.snapshot.is_connected:
                         return
                     time.sleep(1.0)
                 if not bool(getattr(self.settings, "watchdog_enabled", True)):
                     continue
-                port = int(getattr(self.xray, "active_http_port", 0) or 0)
-                if port <= 0:
-                    continue
-                sess = requests.Session()
-                sess.trust_env = False
-                sess.proxies = {"http": f"http://127.0.0.1:{port}", "https": f"http://127.0.0.1:{port}"}
-                try:
-                    r = sess.get("http://www.gstatic.com/generate_204", timeout=5.0)
-                    if r.status_code in (200, 204):
-                        fails = 0
-                    else:
-                        fails += 1
-                except Exception:
-                    fails += 1
-                finally:
-                    sess.close()
 
+                # Passive traffic check: if >= 2KB real RX flowed since last tick, tunnel is alive!
+                cur_rx = last_rx
+                if hasattr(self, "bridge") and hasattr(self.bridge, "get_traffic_counters"):
+                    cur_rx, _ = self.bridge.get_traffic_counters()
+                rx_delta = max(0, cur_rx - last_rx)
+                last_rx = cur_rx
+                if rx_delta >= 2048:
+                    fails = 0
+                    continue
+
+                # Idle window: run single genuine E2E ping
+                port = int(getattr(self.xray, "active_http_port", 0) or 0)
+                ms = TunnelStreamVerifier.ping_active_tunnel_e2e(port, timeout=2.4)
+                if ms > 0:
+                    fails = 0
+                    continue
+
+                fails += 1
+                self.emit_log(f"[Watchdog] Passive idle probe missed ({fails}/2) — switching to 10s watch.")
                 if fails >= 2:
-                    self.emit_log("[Watchdog] Tunnel stall detected (2 consecutive health-check misses).")
+                    if hasattr(self, "bridge") and hasattr(self.bridge, "notify_early_rst"):
+                        self.bridge.notify_early_rst()
+                    self.flush_all_dns_caches(include_os=False)
                     if bool(getattr(self.settings, "watchdog_auto_heal", True)):
-                        self.emit_log("[Watchdog] Triggering automatic Hot-Reload Auto-Heal...")
+                        self.emit_log("[Watchdog] Auto-Heal triggered (respecting Strict Method Lock)...")
                         self.hot_reload_active_connection()
                         return
                     fails = 0
 
         threading.Thread(target=_wd_loop, daemon=True).start()
 
+
+
     def hot_reload_active_connection(self) -> bool:
         """Applies updated Pro NetOps / DNS settings immediately to the active connection."""
+        self.flush_all_dns_caches(include_os=False)
         if not self.snapshot.is_connected:
             return False
         node = getattr(self, "_active_runtime_node", None)
@@ -4114,4 +4204,546 @@ class AlanAutoPilotEngine:
                 except Exception as exc:
                     self.emit_log(f"[Pro-NetOps] Hot-Reload invoke ({m_name}) note: {exc}")
         return False
+
+
+
+
+
+
+
+
+
+
+
+
+    def _get_carrier_memory(self):
+        cm = getattr(self, "_carrier_memory", None)
+        if cm is None:
+            from alan_dpi.engine.carrier_memory import AlanCarrierMemory
+            cfg_dir = os.path.dirname(os.path.abspath(getattr(self, "repo_path", os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "configs", "profiles.json"))))
+            cm = AlanCarrierMemory(configs_dir=cfg_dir, log_fn=self.emit_log)
+            self._carrier_memory = cm
+        return cm
+
+    def _get_backup_manager(self):
+        bm = getattr(self, "_backup_manager", None)
+        if bm is None:
+            from alan_dpi.engine.backup_manager import AlanBackupManager
+            cfg_dir = os.path.dirname(os.path.abspath(getattr(self, "repo_path", os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "configs", "profiles.json"))))
+            bm = AlanBackupManager(configs_dir=cfg_dir)
+            self._backup_manager = bm
+        return bm
+
+    def _reset_ping_telemetry_on_teardown(self) -> None:
+        """Strictly zeros ping & ping history upon disconnect/teardown (never leaves stale ping)."""
+        try:
+            with self._state_lock:
+                for attr in ("ping_ms", "latency_ms", "real_ping_ms"):
+                    if hasattr(self.snapshot, attr):
+                        setattr(self.snapshot, attr, 0)
+                for hist_attr in ("ping_history", "latency_history"):
+                    if hasattr(self.snapshot, hist_attr) and isinstance(getattr(self.snapshot, hist_attr), list):
+                        getattr(self.snapshot, hist_attr).clear()
+            self._push_telemetry()
+        except Exception:
+            pass
+
+    def flush_all_dns_caches(self, include_os: bool = False) -> str:
+        """Flushes internal DoH/CleanIP caches + dead warm sockets (+ optional Windows OS DNS cache)."""
+        cleared = []
+        try:
+            if hasattr(self, "bridge") and hasattr(self.bridge, "flush_warm_pool"):
+                self.bridge.flush_warm_pool()
+                cleared.append("WarmPool")
+        except Exception:
+            pass
+        try:
+            from alan_dpi.engine.clean_ip import CleanIpScanner
+            for attr in ("_doh_cache", "_dns_cache", "_resolve_cache"):
+                c = getattr(CleanIpScanner, attr, None)
+                if isinstance(c, dict):
+                    c.clear()
+                    cleared.append(f"CleanIP.{attr}")
+        except Exception:
+            pass
+        try:
+            doh = getattr(self, "doh_veil", None) or getattr(self, "doh_engine", None)
+            if doh is not None:
+                for attr in ("_cache", "_dns_cache", "_host_cache"):
+                    c = getattr(doh, attr, None)
+                    if isinstance(c, dict):
+                        c.clear()
+                        cleared.append(f"DoH.{attr}")
+        except Exception:
+            pass
+        os_msg = ""
+        if include_os:
+            os_msg = self.flush_windows_dns_cache()
+        self.emit_log(f"[DNS-Cache] Flushed internal caches ({', '.join(cleared) or 'clean'})" + (f" | {os_msg}" if os_msg else ""))
+        return os_msg or "کش داخلی DNS و سوکت‌های مرده با موفقیت پاکسازی شد."
+
+    def ping_active_tunnel_real(self) -> int:
+        """100% genuine End-to-End ping for the Home screen Ping button (returns -1 on failure)."""
+        if not self.snapshot.is_connected:
+            self._reset_ping_telemetry_on_teardown()
+            return -1
+        port = int(getattr(self.xray, "active_http_port", 0) or 0)
+        ms = TunnelStreamVerifier.ping_active_tunnel_e2e(port, timeout=2.4)
+        with self._state_lock:
+            if hasattr(self.snapshot, "ping_ms"):
+                self.snapshot.ping_ms = ms if ms > 0 else 0
+        self._push_telemetry()
+        if ms > 0:
+            self.emit_log(f"[E2E-Ping] Active tunnel real ping: {ms} ms")
+        else:
+            self.emit_log("[E2E-Ping] Active tunnel probe timed out (no cached value shown).")
+        return ms
+
+    def set_strict_method_lock(self, locked: bool, vector_id: str = "") -> dict:
+        self.settings.strict_method_lock = bool(locked)
+        if vector_id:
+            self.settings.locked_vector_id = str(vector_id).strip()
+        elif not locked:
+            self.settings.locked_vector_id = ""
+        self._save_settings()
+        self.emit_log(
+            f"[Method-Lock] Strict Lock={'ON' if self.settings.strict_method_lock else 'OFF'}"
+            + (f" (Vector={self.settings.locked_vector_id})" if self.settings.locked_vector_id else "")
+        )
+        return {
+            "strict_method_lock": self.settings.strict_method_lock,
+            "locked_vector_id": self.settings.locked_vector_id,
+        }
+
+    def get_carrier_memory_summary(self) -> dict:
+        return self._get_carrier_memory().summary()
+
+    def clear_carrier_memory(self) -> dict:
+        cm = self._get_carrier_memory()
+        cm.clear()
+        self.emit_log("[CarrierMemory] Cleared all learned network/ISP vector profiles.")
+        return cm.summary()
+
+    def record_connected_vector_learning(self, node, vector_id: str, latency_ms: float = 0.0, clean_ip: str = "") -> None:
+        vid = str(vector_id or "").strip()
+        if not vid:
+            return
+        if bool(getattr(self.settings, "carrier_memory_enabled", True)):
+            self._get_carrier_memory().record_success(vid, latency_ms=latency_ms, clean_ip=clean_ip)
+        if node is not None and hasattr(node, "cached_vector_id"):
+            if getattr(node, "cached_vector_id", "") != vid:
+                node.cached_vector_id = vid
+                try:
+                    self._save_profiles(self.profiles)
+                except Exception:
+                    pass
+
+    def export_full_backup(self, file_path: str = "") -> Tuple[bool, str, str]:
+        """Exports Full JSON Backup (profiles, subs, settings, verified, carrier memory, custom DoH)."""
+        bm = self._get_backup_manager()
+        with self._repo_lock:
+            profs = [p.to_dict() if hasattr(p, "to_dict") else vars(p) for p in getattr(self, "profiles", [])]
+            subs = [s.to_dict() if hasattr(s, "to_dict") else vars(s) for s in getattr(self, "subscriptions", [])]
+            verifs = [v.to_dict() if hasattr(v, "to_dict") else vars(v) for v in getattr(self, "verified_outputs", [])]
+        s_dict = self.settings.to_dict() if hasattr(self.settings, "to_dict") else dict(vars(self.settings))
+        cm_dict = self._get_carrier_memory().export_dict()
+        custom_doh = []
+        doh = getattr(self, "doh_veil", None) or getattr(self, "doh_engine", None)
+        if doh is not None and hasattr(doh, "custom_servers"):
+            custom_doh = list(getattr(doh, "custom_servers", []) or [])
+
+        payload = bm.build_backup_payload(
+            app_version=APP_VERSION,
+            profiles=profs,
+            subscriptions=subs,
+            settings=s_dict,
+            verified_outputs=verifs,
+            carrier_memory=cm_dict,
+            custom_doh=custom_doh,
+        )
+        raw_json = json.dumps(payload, indent=2, ensure_ascii=False)
+        if file_path:
+            out_p = bm.export_to_file(file_path, payload)
+            self.emit_log(f"[Backup] Full JSON backup saved -> {out_p} ({len(profs)} profiles, {len(subs)} subs).")
+            return True, out_p, raw_json
+        self.emit_log(f"[Backup] Full JSON backup built for clipboard ({len(profs)} profiles, {len(subs)} subs).")
+        return True, "", raw_json
+
+    def import_full_backup(self, raw_json_or_path: str) -> Tuple[bool, str]:
+        """Atomically restores Full JSON Backup from a .json file path or clipboard text."""
+        bm = self._get_backup_manager()
+        ok, obj, err = bm.parse_backup(raw_json_or_path)
+        if not ok:
+            self.emit_log(f"[Backup] Restore failed: {err}")
+            return False, err
+
+        restored_counts = []
+        if isinstance(obj.get("profiles"), list):
+            new_profs = []
+            for item in obj["profiles"]:
+                if isinstance(item, dict) and item.get("uri"):
+                    try:
+                        new_profs.append(ProfileNode.from_dict(item))
+                    except Exception:
+                        pass
+            with self._repo_lock:
+                self.profiles = new_profs
+            self._save_profiles(self.profiles)
+            restored_counts.append(f"{len(new_profs)} profiles")
+
+        if isinstance(obj.get("subscriptions"), list) and hasattr(self, "subscriptions"):
+            new_subs = []
+            for item in obj["subscriptions"]:
+                if isinstance(item, dict) and item.get("url"):
+                    try:
+                        new_subs.append(SubscriptionItem.from_dict(item))
+                    except Exception:
+                        pass
+            with self._repo_lock:
+                self.subscriptions = new_subs
+            if hasattr(self, "_save_subscriptions"):
+                try:
+                    self._save_subscriptions(self.subscriptions)
+                except Exception:
+                    pass
+            restored_counts.append(f"{len(new_subs)} subs")
+
+        if isinstance(obj.get("settings"), dict):
+            self.apply_pro_settings(obj["settings"])
+            restored_counts.append("settings")
+
+        if isinstance(obj.get("carrier_memory"), dict) and obj["carrier_memory"]:
+            if self._get_carrier_memory().import_dict(obj["carrier_memory"]):
+                restored_counts.append("carrier_memory")
+
+        if isinstance(obj.get("custom_doh"), list) and obj["custom_doh"]:
+            doh = getattr(self, "doh_veil", None) or getattr(self, "doh_engine", None)
+            if doh is not None and hasattr(doh, "add_doh_entries"):
+                try:
+                    doh.add_doh_entries("\n".join(str(x) for x in obj["custom_doh"]))
+                    restored_counts.append(f"{len(obj['custom_doh'])} DoH")
+                except Exception:
+                    pass
+
+        if hasattr(self, "_notify_profiles_updated"):
+            try:
+                self._notify_profiles_updated(save_selection=False)
+            except Exception:
+                pass
+
+        summary = f"بازیابی کامل انجام شد: {', '.join(restored_counts) or 'OK'}"
+        self.emit_log(f"[Backup] Restored successfully ({', '.join(restored_counts)}).")
+        return True, summary
+
+    def _get_subnet_db(self):
+        db = getattr(self, "_subnet_db", None)
+        if db is None:
+            from alan_dpi.engine.subnet_scanner import SubnetDatabase
+            cfg_dir = os.path.dirname(os.path.abspath(getattr(self, "repo_path", os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "configs", "profiles.json"))))
+            db = SubnetDatabase(configs_dir=cfg_dir, log_fn=self.emit_log)
+            self._subnet_db = db
+        return db
+
+    def _get_universal_ip_scanner(self):
+        sc = getattr(self, "_universal_ip_scanner", None)
+        if sc is None:
+            from alan_dpi.engine.subnet_scanner import UniversalIpScanner
+            sc = UniversalIpScanner(subnet_db=self._get_subnet_db(), log_fn=self.emit_log)
+            self._universal_ip_scanner = sc
+        return sc
+
+    def sync_subnets_database(self, custom_url: str = "") -> Tuple[bool, str, list]:
+        url = str(custom_url or getattr(self.settings, "subnets_repo_url", "") or "").strip()
+        px_port = int(getattr(self.xray, "active_http_port", 0) or 0) if self.snapshot.is_connected else 0
+        db = self._get_subnet_db()
+        ok, msg = db.fetch_from_github(url=url or None, proxy_http_port=px_port)
+        if not ok and px_port > 0:
+            ok, msg = db.fetch_from_github(url=url or None, proxy_http_port=0)
+        return ok, msg, db.list_datacenters()
+
+    def get_subnet_datacenters(self) -> list:
+        return self._get_subnet_db().list_datacenters()
+
+    def start_universal_ip_scan_async(self, options: dict, on_row=None, on_progress=None, on_done=None) -> None:
+        opts = dict(options or {})
+        sc = self._get_universal_ip_scanner()
+
+        def _worker():
+            res = sc.scan(
+                raw_text=str(opts.get("raw_text") or ""),
+                file_paths=list(opts.get("file_paths") or []),
+                datacenter_tag=str(opts.get("datacenter_tag") or "CLOUDFLARE"),
+                ports_spec=str(opts.get("ports_spec") or "443"),
+                sni_override=str(opts.get("sni_override") or ""),
+                workers=int(opts.get("workers") or 16),
+                timeout_ms=int(opts.get("timeout_ms") or 1200),
+                probes_per_ip=int(opts.get("probes_per_ip") or 3),
+                delay_ms=int(opts.get("delay_ms") or 0),
+                gentle_mode=bool(opts.get("gentle_mode", False)),
+                max_ips=int(opts.get("max_ips") or 60),
+                on_row=on_row,
+                on_progress=on_progress,
+            )
+            if callable(on_done):
+                try:
+                    on_done(res)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def stop_universal_ip_scan(self) -> None:
+        self._get_universal_ip_scanner().stop()
+
+    @staticmethod
+    def _classify_uri_proto_transport(uri: str) -> Tuple[str, str, str]:
+        raw = str(uri or "").strip()
+        low = raw.lower()
+        proto = "OTHER"
+        if low.startswith("vless://"):
+            proto = "VLESS"
+        elif low.startswith("vmess://"):
+            proto = "VMESS"
+        elif low.startswith("trojan://"):
+            proto = "TROJAN"
+        elif low.startswith("ss://"):
+            proto = "SS"
+        elif low.startswith(("socks://", "socks5://")):
+            proto = "SOCKS5"
+        elif low.startswith(("hysteria2://", "hy2://")):
+            proto = "HYSTERIA2"
+
+        trans = "TCP"
+        sec = "NONE"
+        if proto == "VMESS":
+            try:
+                b = raw[8:].split("#", 1)[0].strip().replace("-", "+").replace("_", "/")
+                js = json.loads(base64.b64decode(b + "=" * ((-len(b)) % 4)).decode("utf-8", errors="ignore"))
+                net = str(js.get("net") or "tcp").strip().lower()
+                trans = "XHTTP" if net in ("xhttp", "splithttp") else ("WS" if net == "ws" else ("GRPC" if net == "grpc" else "TCP"))
+                sec = "TLS" if str(js.get("tls") or "").strip().lower() == "tls" else "NONE"
+            except Exception:
+                pass
+        elif "://" in raw:
+            try:
+                q = {k.lower(): v.lower() for k, v in urllib.parse.parse_qsl(urllib.parse.urlsplit(raw.split("#", 1)[0]).query)}
+                net = q.get("type") or q.get("net") or "tcp"
+                trans = "XHTTP" if net in ("xhttp", "splithttp") else ("WS" if net == "ws" else ("GRPC" if net == "grpc" else "TCP"))
+                s_val = q.get("security") or ""
+                sec = "REALITY" if s_val == "reality" else ("TLS" if s_val in ("tls", "xtls") else "NONE")
+            except Exception:
+                pass
+        return proto, trans, sec
+
+    def _collect_auto_pool_nodes(self) -> list:
+        pool = []
+        seen = set()
+        with self._repo_lock:
+            for p in getattr(self, "profiles", []):
+                if getattr(p, "is_hidden_pool", False) and getattr(p, "uri", ""):
+                    if p.uri not in seen:
+                        seen.add(p.uri)
+                        pool.append(p)
+            for attr in ("auto_pool_nodes", "_auto_pool_nodes", "cloud_pool", "_cloud_pool", "hidden_pool"):
+                val = getattr(self, attr, None)
+                if isinstance(val, list):
+                    for p in val:
+                        u = getattr(p, "uri", "")
+                        if u and u not in seen:
+                            seen.add(u)
+                            pool.append(p)
+            # Fallback to visible profiles if cloud pool not synced yet
+            if not pool:
+                for p in getattr(self, "profiles", []):
+                    if getattr(p, "uri", "") and p.uri not in seen:
+                        seen.add(p.uri)
+                        pool.append(p)
+        return pool
+
+    def get_auto_pool_protocols(self) -> List[dict]:
+        nodes = self._collect_auto_pool_nodes()
+        counts = {"ALL": len(nodes)}
+        for n in nodes:
+            pr, tr, sc = self._classify_uri_proto_transport(getattr(n, "uri", ""))
+            for tag in (pr, tr, sc):
+                if tag and tag not in ("OTHER", "NONE"):
+                    counts[tag] = counts.get(tag, 0) + 1
+        order = ("ALL", "XHTTP", "WS", "GRPC", "REALITY", "TLS", "TCP", "VLESS", "VMESS", "TROJAN", "SS")
+        out = []
+        for k in order:
+            if k == "ALL" or counts.get(k, 0) > 0:
+                out.append({"key": k, "count": counts.get(k, 0)})
+        return out
+
+    def set_auto_protocol_filter(self, proto_key: str) -> str:
+        k = str(proto_key or "ALL").strip().upper() or "ALL"
+        self._auto_proto_filter = k
+        self.emit_log(f"[AutoPool] Protocol/Transport filter set to: {k}")
+        return k
+
+    def get_selected_auto_protocol(self) -> str:
+        return str(getattr(self, "_auto_proto_filter", "ALL") or "ALL")
+
+    def start_repo_speedtest_async(self, limit: int = 12, on_row=None, on_done=None) -> None:
+        """
+        Runs a 4-line parallel real speedtest (Ping + Sustained DL + Real UL) against
+        Smart Cloud Repo / AutoPool nodes, honoring the active protocol/country filter.
+        """
+        self._repo_speed_stop = threading.Event()
+        stop_ev = self._repo_speed_stop
+
+        def _worker():
+            import concurrent.futures
+            nodes = self._collect_auto_pool_nodes()
+            p_filter = self.get_selected_auto_protocol()
+            if p_filter and p_filter != "ALL":
+                filtered = []
+                for n in nodes:
+                    pr, tr, sc = self._classify_uri_proto_transport(getattr(n, "uri", ""))
+                    if p_filter in (pr, tr, sc):
+                        filtered.append(n)
+                if filtered:
+                    nodes = filtered
+
+            sample = nodes[: max(4, min(24, int(limit or 12)))]
+            if not sample:
+                if callable(on_done):
+                    on_done([])
+                return
+
+            self.emit_log(f"[Repo-SpeedTest] Starting 4-line parallel real speedtest on {len(sample)} repo node(s) (filter={p_filter})...")
+            results = []
+            port_pool = [28910, 28914, 28918, 28922]
+            port_lock = threading.Lock()
+            free_ports = list(port_pool)
+
+            def _test_one(node):
+                if stop_ev.is_set():
+                    return None
+                with port_lock:
+                    if not free_ports:
+                        return None
+                    base_p = free_ports.pop(0)
+                proc = None
+                try:
+                    out_ob = UriConfigCodec.build_xray_outbound(node.uri, self.settings)
+                    if isinstance(out_ob, (tuple, list)):
+                        out_ob = out_ob[0]
+                    if not isinstance(out_ob, dict):
+                        return None
+                    cfg = {
+                        "log": {"loglevel": "none"},
+                        "inbounds": [{"tag": "http-in", "listen": "127.0.0.1", "port": base_p, "protocol": "http"}],
+                        "outbounds": [out_ob],
+                    }
+                    cfg_p = os.path.join(self.xray.configs_dir, f"repo_spd_{base_p}.json")
+                    with open(cfg_p, "w", encoding="utf-8") as fh:
+                        json.dump(cfg, fh)
+                    xray_bin = self.xray.xray_exe_path()
+                    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+                    proc = subprocess.Popen(
+                        [xray_bin, "run", "-c", cfg_p],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        cwd=os.path.dirname(xray_bin),
+                        creationflags=flags,
+                    )
+                    time.sleep(0.45)
+                    ping_ms = TunnelStreamVerifier.ping_active_tunnel_e2e(base_p, timeout=2.2)
+                    if ping_ms <= 0:
+                        return None
+                    dl_kbps = float(TunnelStreamVerifier.measure_sustained_download_kbps(http_port=base_p, timeout=3.8) or 0.0)
+                    ul_kbps = float(TunnelStreamVerifier.measure_accurate_upload_kbps(http_port=base_p, timeout=4.0) or 0.0)
+                    pr, tr, sc = self._classify_uri_proto_transport(node.uri)
+                    row = {
+                        "uid": getattr(node, "uid", ""),
+                        "name": getattr(node, "name", "Repo Node"),
+                        "uri": node.uri,
+                        "country_code": getattr(node, "country_code", "") or "GL",
+                        "protocol": f"{pr}/{tr}" + (f"/{sc}" if sc != "NONE" else ""),
+                        "ping_ms": int(ping_ms),
+                        "dl_kbps": round(dl_kbps, 1),
+                        "ul_kbps": round(ul_kbps, 1),
+                    }
+                    return row
+                except Exception:
+                    return None
+                finally:
+                    if proc is not None:
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=1.0)
+                        except Exception:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                    with port_lock:
+                        free_ports.append(base_p)
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+                futs = [ex.submit(_test_one, n) for n in sample]
+                for fut in concurrent.futures.as_completed(futs):
+                    if stop_ev.is_set():
+                        break
+                    r = fut.result()
+                    if r is not None:
+                        results.append(r)
+                        self.emit_log(
+                            f"[Repo-SpeedTest] {r['name']} ({r['country_code']} | {r['protocol']}) -> "
+                            f"{r['ping_ms']}ms | DL={r['dl_kbps']} KB/s | UL={r['ul_kbps']} KB/s"
+                        )
+                        if callable(on_row):
+                            try:
+                                on_row(r)
+                            except Exception:
+                                pass
+
+            results.sort(key=lambda x: (-x["dl_kbps"], -x["ul_kbps"], x["ping_ms"]))
+            self.emit_log(f"[Repo-SpeedTest] Completed: {len(results)} working repo node(s) ranked.")
+            if callable(on_done):
+                try:
+                    on_done(results)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def stop_repo_speedtest(self) -> None:
+        ev = getattr(self, "_repo_speed_stop", None)
+        if ev is not None:
+            ev.set()
+
+    def connect_repo_node_by_uri(self, uri: str, name: str = "") -> bool:
+        clean_u = str(uri or "").strip()
+        if not clean_u:
+            return False
+        # Import into Manual group if not visible, select & connect
+        with self._repo_lock:
+            existing = next((p for p in self.profiles if p.uri == clean_u and not getattr(p, "is_hidden_pool", False)), None)
+        if existing is None:
+            try:
+                node = UriConfigCodec.extract_profile_node(clean_u, group_tag="CloudRepo")
+                if name:
+                    node.name = name
+                with self._repo_lock:
+                    self.profiles.insert(0, node)
+                self._save_profiles(self.profiles)
+                self._notify_profiles_updated(save_selection=False)
+                existing = node
+            except Exception as exc:
+                self.emit_log(f"[Repo-SpeedTest] Failed to prepare node: {exc}")
+                return False
+        try:
+            idx = self._resolve_profile_index(existing.uid)
+            if idx >= 0 and hasattr(self, "select_config"):
+                self.select_config(idx)
+            if hasattr(self, "request_connect"):
+                self.request_connect()
+            return True
+        except Exception:
+            return False
+
+
+
 

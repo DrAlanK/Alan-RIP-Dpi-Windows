@@ -510,7 +510,7 @@ def _apply_pro_network_settings(cfg: dict) -> dict:
     # 3. Inbound LAN Share + Sniffing + FakeDNS
     allow_lan = bool(getattr(s, "allow_lan", False))
     sniff_on = bool(getattr(s, "sniffing_enabled", True))
-    sniff_ro = bool(getattr(s, "sniffing_route_only", False))
+    sniff_ro = bool(getattr(s, "sniffing_route_only", True))
     dns_arch = str(getattr(s, "dns_architecture", "split_horizon") or "split_horizon").strip().lower()
     fake_dns = bool(getattr(s, "fake_dns_enabled", False)) or (dns_arch == "fakedns_turbo")
     dest_ov = ["http", "tls", "quic"]
@@ -726,6 +726,13 @@ def _apply_pro_network_settings(cfg: dict) -> dict:
                 "outboundTag": "dns-out",
             })
 
+        if bool(getattr(s, "telegram_mtproto_routing", True)):
+            prepend_rules.append({
+                "type": "field",
+                "ip": list(TELEGRAM_MTPROTO_CIDRS),
+                "outboundTag": p_tag,
+            })
+
         if bool(getattr(s, "block_quic_udp443", True)):
             prepend_rules.append({
                 "type": "field",
@@ -902,6 +909,84 @@ def _xray_json_dumps(obj, *args, **kwargs):
         except Exception:
             pass
     return json.dumps(obj, *args, **kwargs)
+
+
+TELEGRAM_MTPROTO_CIDRS = (
+    "149.154.160.0/20",
+    "91.108.4.0/22",
+    "91.108.8.0/22",
+    "91.108.12.0/22",
+    "91.108.16.0/22",
+    "91.108.20.0/22",
+    "91.108.56.0/22",
+    "95.161.64.0/20",
+)
+
+
+def _extract_xhttp_params_from_uri(uri: str) -> Optional[dict]:
+    """
+    Detects and extracts full Xray-core v26 XHTTP (`xhttp` / `splithttp`) transport settings
+    from VLESS / Trojan query strings or VMess base64 JSON, including `mode` (default `auto`)
+    and URL-decoded JSON `extra` payload.
+    """
+    raw = str(uri or "").strip()
+    if not raw:
+        return None
+    low = raw.lower()
+    net = ""
+    path = "/"
+    host = ""
+    mode = "auto"
+    extra_raw = ""
+
+    if low.startswith("vmess://"):
+        body = raw[8:].split("#", 1)[0].strip()
+        try:
+            std = body.replace("-", "+").replace("_", "/")
+            js = json.loads(base64.b64decode(std + "=" * ((-len(std)) % 4)).decode("utf-8", errors="ignore"))
+            net = str(js.get("net") or "").strip().lower()
+            if net not in ("xhttp", "splithttp"):
+                return None
+            path = str(js.get("path") or "/").strip() or "/"
+            host = str(js.get("host") or "").strip()
+            mode = str(js.get("mode") or js.get("type") or "auto").strip() or "auto"
+            extra_raw = js.get("extra") or ""
+        except Exception:
+            return None
+    elif low.startswith(("vless://", "trojan://")):
+        parsed = urllib.parse.urlsplit(raw.split("#", 1)[0])
+        q = {k.lower(): v for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)}
+        net = str(q.get("type") or q.get("net") or "").strip().lower()
+        if net not in ("xhttp", "splithttp"):
+            return None
+        path = urllib.parse.unquote(str(q.get("path") or "/")).strip() or "/"
+        host = urllib.parse.unquote(str(q.get("host") or "")).strip()
+        mode = urllib.parse.unquote(str(q.get("mode") or "auto")).strip() or "auto"
+        extra_raw = urllib.parse.unquote(str(q.get("extra") or "")).strip()
+    else:
+        return None
+
+    if mode not in ("auto", "packet-up", "stream-up", "stream-one"):
+        mode = "auto"
+
+    xhttp_cfg = {
+        "path": path,
+        "mode": mode,
+    }
+    if host:
+        xhttp_cfg["host"] = host
+
+    if isinstance(extra_raw, dict) and extra_raw:
+        xhttp_cfg["extra"] = extra_raw
+    elif isinstance(extra_raw, str) and extra_raw.strip():
+        try:
+            parsed_extra = json.loads(extra_raw)
+            if isinstance(parsed_extra, dict) and parsed_extra:
+                xhttp_cfg["extra"] = parsed_extra
+        except Exception:
+            pass
+
+    return xhttp_cfg
 
 
 class UriConfigCodec:
@@ -1218,7 +1303,28 @@ class UriConfigCodec:
         )
 
     @classmethod
-    def build_xray_outbound(
+    def build_xray_outbound(cls, uri: str, *args, **kwargs):
+        xhttp_cfg = _extract_xhttp_params_from_uri(uri)
+        build_uri = uri
+        if xhttp_cfg is not None and not str(uri).lower().startswith('vmess://'):
+            build_uri = re.sub(r'(?i)([?&]type=)(?:xhttp|splithttp)', r'\g<1>tcp', str(uri))
+        out = cls._build_xray_outbound_orig(build_uri, *args, **kwargs)
+        target_dict = out if isinstance(out, dict) else (out[0] if isinstance(out, (tuple, list)) and out and isinstance(out[0], dict) else None)
+        if isinstance(target_dict, dict) and isinstance(target_dict.get('outbounds'), list) and target_dict['outbounds']:
+            target_dict = target_dict['outbounds'][0]
+        if xhttp_cfg is not None and isinstance(target_dict, dict):
+            out_ref = target_dict
+            st = out_ref.setdefault('streamSettings', {})
+            st['network'] = 'xhttp'
+            st.pop('tcpSettings', None)
+            st.pop('wsSettings', None)
+            st.pop('grpcSettings', None)
+            st.pop('splithttpSettings', None)
+            st['xhttpSettings'] = xhttp_cfg
+        return out
+
+    @classmethod
+    def _build_xray_outbound_orig(
         cls,
         uri: str,
         settings: EngineSettings,

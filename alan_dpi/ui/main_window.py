@@ -528,8 +528,8 @@ class DemoDpiController(BackendControllerAdapter):
                 {
                     "ok": True,
                     "has_update": False,
-                    "current_version": "1.6.1",
-                    "latest_version": "1.6.1",
+                    "current_version": "1.7.0",
+                    "latest_version": "1.7.0",
                     "release_url": "https://github.com/DrAlanK/Alan-RIP-Dpi-Windows/releases/latest",
                     "download_url": "https://github.com/DrAlanK/Alan-RIP-Dpi-Windows/releases/latest",
                     "notes": "",
@@ -1255,7 +1255,7 @@ class TopBrandHeaderBar(NeuCard):
         self.brand_lbl = QLabel("Alan-RIP-Dpi")
         enforce_english_ltr(self.brand_lbl, mono_size=12, bold=True)
 
-        self.ver_badge = QLabel("v1.6.1")
+        self.ver_badge = QLabel("v1.7.0")
         self.ver_badge.setObjectName("BadgePill")
         enforce_english_ltr(self.ver_badge, mono_size=9, bold=True)
 
@@ -1304,6 +1304,7 @@ class TopBrandHeaderBar(NeuCard):
 
 
 class AlanMainWindow(QMainWindow):
+    startup_update_available = Signal(dict)
     def __init__(self, controller=None, parent=None):
         super().__init__(parent)
         load_application_fonts()
@@ -1432,6 +1433,7 @@ class AlanMainWindow(QMainWindow):
         self.apply_theme(DARK_PALETTE)
         self._setup_power_guard()
         self._wire_pro_settings_hub()
+        self._wire_v170_features()
 
 
     def _setup_system_tray(self) -> None:
@@ -1439,7 +1441,7 @@ class AlanMainWindow(QMainWindow):
             VectorIconPainter.build_tray_icon("IDLE", "assets/logo.png"),
             self,
         )
-        self.tray_icon.setToolTip("Alan-RIP-Dpi v1.6.1")
+        self.tray_icon.setToolTip("Alan-RIP-Dpi v1.7.0")
 
         self.tray_menu = QMenu(self)
         self.act_tray_conn = QAction(I18N.t("tray_connect"), self)
@@ -2398,7 +2400,7 @@ class AlanMainWindow(QMainWindow):
             if hasattr(rp, 'dns_lab_status'): rp.dns_lab_status.setText('\u200fدر حال اجرای بنچمارک DoH و تست مسمومیت UDP (10.10.34.x)...')
             self._call_ctrl('benchmark_dns_servers', lambda best, msg: rp.dns_benchmark_finished.emit(str(best or ''), str(msg or '')))
         def _on_dns_flush():
-            res_txt = self._call_ctrl('flush_windows_dns_cache') or 'انجام شد.'
+            res_txt = self._call_ctrl('flush_all_dns_caches', True) or 'انجام شد.'
             if hasattr(rp, 'dns_lab_status'): rp.dns_lab_status.setText('\u200f' + str(res_txt))
         def _on_trim_ram():
             hw = self._call_ctrl('trim_hardware_memory')
@@ -2448,6 +2450,193 @@ class AlanMainWindow(QMainWindow):
         pg = getattr(self, '_power_guard', None)
         if pg is not None:
             QTimer.singleShot(50, lambda: pg.sync_window_power(self))
+
+    def _wire_v170_features(self) -> None:
+        from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+        from alan_dpi.ui.pages import HomeLocationHubDialog, UniversalIpScannerDialog
+
+        # 1. Home inline E2E Ping & compact 3-Tab Location/Protocol/SpeedTest Dialog
+        hp = getattr(self, "home_page", None)
+        if hp is not None and hasattr(hp, "home_e2e_ping_requested"):
+            def _on_e2e_ping():
+                if hasattr(hp, "btn_home_e2e_ping"):
+                    hp.btn_home_e2e_ping.setEnabled(False)
+                val_lbl = getattr(hp, "_e2e_ping_value_lbl", None)
+                if val_lbl is not None:
+                    val_lbl.setText("...")
+                def _bg():
+                    ms = self._call_ctrl("ping_active_tunnel_real")
+                    hp.home_e2e_ping_finished.emit(int(ms) if isinstance(ms, (int, float)) else -1)
+                import threading; threading.Thread(target=_bg, daemon=True).start()
+
+            def _open_home_hub():
+                locs = self._call_ctrl("get_auto_locations") or []
+                sel_loc = self._call_ctrl("get_selected_auto_location") or "AUTO"
+                protos = self._call_ctrl("get_auto_pool_protocols") or []
+                sel_p = self._call_ctrl("get_selected_auto_protocol") or "ALL"
+
+                dlg = HomeLocationHubDialog(
+                    self,
+                    locations=locs,
+                    selected_loc=sel_loc,
+                    protocols=protos,
+                    selected_proto=sel_p,
+                )
+
+                def _on_hub_loc(code: str):
+                    self._call_ctrl("set_auto_location", code)
+
+                def _on_hub_refresh():
+                    self._call_ctrl("refresh_auto_pool")
+                    def _after():
+                        n_locs = self._call_ctrl("get_auto_locations") or []
+                        n_sel = self._call_ctrl("get_selected_auto_location") or "AUTO"
+                        n_protos = self._call_ctrl("get_auto_pool_protocols") or []
+                        n_p = self._call_ctrl("get_selected_auto_protocol") or "ALL"
+                        dlg.locations_synced.emit(n_locs, n_sel, n_protos, n_p)
+                    QTimer.singleShot(1400, _after)
+
+                def _on_proto_filter(key: str):
+                    self._call_ctrl("set_auto_protocol_filter", key)
+
+                def _on_repo_spd_start():
+                    self._call_ctrl(
+                        "start_repo_speedtest",
+                        12,
+                        lambda row: dlg.repo_speed_row_ready.emit(dict(row)),
+                        lambda rows: dlg.repo_speed_finished.emit(list(rows or [])),
+                    )
+
+                dlg.location_selected.connect(_on_hub_loc)
+                dlg.repo_refresh_requested.connect(_on_hub_refresh)
+                dlg.protocol_filter_changed.connect(_on_proto_filter)
+                dlg.repo_speedtest_requested.connect(_on_repo_spd_start)
+                dlg.repo_speedtest_stop_requested.connect(lambda: self._call_ctrl("stop_repo_speedtest"))
+                dlg.repo_speed_connect_requested.connect(lambda u, nm: self._call_ctrl("connect_repo_node_by_uri", u, nm))
+                dlg.finished.connect(lambda _r: self._call_ctrl("stop_repo_speedtest"))
+                dlg.exec()
+
+            hp.home_e2e_ping_requested.connect(_on_e2e_ping)
+            hp.open_home_hub_requested.connect(_open_home_hub)
+
+        # 2. Lab Radar Tab -> Universal Multi-Port IP Scanner Dialog
+        lp = getattr(self, "lab_page", None)
+        if lp is not None and hasattr(lp, "open_universal_ip_scanner_requested"):
+            def _open_ip_scanner():
+                dcs = self._call_ctrl("get_subnet_datacenters") or []
+                ctrl = getattr(self, "controller", None)
+                s_url = ""
+                if ctrl is not None and hasattr(ctrl, "engine"):
+                    s_url = str(getattr(ctrl.engine.settings, "subnets_repo_url", "") or "")
+                dlg = UniversalIpScannerDialog(self, datacenters=dcs, subnets_url=s_url)
+
+                def _sync_sub(url_s: str):
+                    def _bg():
+                        res = self._call_ctrl("sync_subnets_database", url_s)
+                        if isinstance(res, tuple) and len(res) == 3:
+                            dlg.subnets_sync_finished.emit(bool(res[0]), str(res[1]), list(res[2]))
+                        else:
+                            dlg.subnets_sync_finished.emit(False, "خطا در همگام‌سازی", [])
+                    import threading; threading.Thread(target=_bg, daemon=True).start()
+
+                def _start_sc(opts: dict):
+                    self._call_ctrl(
+                        "start_universal_ip_scan",
+                        opts,
+                        lambda r: dlg.scan_row_ready.emit(dict(r)),
+                        lambda d, t: dlg.scan_progress.emit(int(d), int(t)),
+                        lambda rs: dlg.scan_finished.emit(list(rs or [])),
+                    )
+
+                dlg.subnets_sync_requested.connect(_sync_sub)
+                dlg.scan_start_requested.connect(_start_sc)
+                dlg.scan_stop_requested.connect(lambda: self._call_ctrl("stop_universal_ip_scan"))
+                dlg.clone_ip_requested.connect(lambda ip_s, _p, _dc: self._call_ctrl("clone_config_with_clean_ips", [ip_s]))
+                dlg.finished.connect(lambda _r: self._call_ctrl("stop_universal_ip_scan"))
+                dlg.exec()
+
+            lp.open_universal_ip_scanner_requested.connect(_open_ip_scanner)
+
+        # 3. Settings Carrier Memory & Full Backup/Restore
+        rp = getattr(self, "routing_page", None) or getattr(self, "settings_page", None)
+        if rp is not None and hasattr(rp, "backup_export_file_requested"):
+            def _refresh_cm():
+                summ = self._call_ctrl("get_carrier_memory_summary")
+                if isinstance(summ, dict) and hasattr(rp, "update_carrier_memory_badge"):
+                    rp.update_carrier_memory_badge(summ)
+
+            def _clear_cm():
+                summ = self._call_ctrl("clear_carrier_memory")
+                if isinstance(summ, dict) and hasattr(rp, "update_carrier_memory_badge"):
+                    rp.update_carrier_memory_badge(summ)
+
+            def _exp_file():
+                fp, _ = QFileDialog.getSaveFileName(self, "ذخیره فایل پشتیبان Alan-RIP-Dpi", "alan_rip_dpi_backup.json", "JSON Backup (*.json)")
+                if not fp:
+                    return
+                res = self._call_ctrl("export_full_backup", fp)
+                if isinstance(res, tuple) and res[0]:
+                    rp.backup_status_lbl.setText(f"\u200fبک‌آپ کامل با موفقیت ذخیره شد: {os.path.basename(fp)}")
+
+            def _copy_clip():
+                res = self._call_ctrl("export_full_backup", "")
+                if isinstance(res, tuple) and res[0] and len(res) >= 3:
+                    QApplication.clipboard().setText(str(res[2]))
+                    rp.backup_status_lbl.setText("\u200fمتن JSON بک‌آپ کامل در کلیپ‌بورد کپی شد.")
+
+            def _imp_file():
+                fp, _ = QFileDialog.getOpenFileName(self, "انتخاب فایل پشتیبان Alan-RIP-Dpi", "", "JSON Backup (*.json);;All Files (*.*)")
+                if not fp:
+                    return
+                res = self._call_ctrl("import_full_backup", fp)
+                msg = res[1] if isinstance(res, tuple) and len(res) >= 2 else "انجام شد"
+                rp.backup_status_lbl.setText("\u200f" + str(msg))
+                _refresh_cm()
+
+            def _paste_clip():
+                txt = QApplication.clipboard().text() or ""
+                res = self._call_ctrl("import_full_backup", txt)
+                msg = res[1] if isinstance(res, tuple) and len(res) >= 2 else "انجام شد"
+                rp.backup_status_lbl.setText("\u200f" + str(msg))
+                _refresh_cm()
+
+            rp.carrier_memory_clear_requested.connect(_clear_cm)
+            rp.backup_export_file_requested.connect(_exp_file)
+            rp.backup_copy_clip_requested.connect(_copy_clip)
+            rp.backup_import_file_requested.connect(_imp_file)
+            rp.backup_paste_clip_requested.connect(_paste_clip)
+            QTimer.singleShot(500, _refresh_cm)
+
+        # 4. Non-blocking Startup Auto-Updater
+        if hasattr(self, "startup_update_available"):
+            def _show_update_popup(info: dict):
+                if not isinstance(info, dict) or not info.get("update_available"):
+                    return
+                ver = str(info.get("latest_version") or "")
+                url = str(info.get("release_url") or info.get("html_url") or "https://github.com/DrAlanK/Alan-RIP-Dpi-Windows/releases/latest")
+                box = QMessageBox(self)
+                box.setWindowTitle("بروزرسانی جدید Alan-RIP-Dpi")
+                box.setText(f"نسخه جدید v{ver} منتشر شده است!\nآیا مایل به باز کردن صفحه دانلود در GitHub هستید؟")
+                box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+                if box.exec() == QMessageBox.StandardButton.Yes:
+                    import webbrowser
+                    webbrowser.open(url)
+
+            self.startup_update_available.connect(_show_update_popup)
+
+            def _check_upd_bg():
+                def _w():
+                    try:
+                        res = self._call_ctrl("check_for_updates")
+                        if isinstance(res, dict) and res.get("update_available"):
+                            self.startup_update_available.emit(res)
+                    except Exception:
+                        pass
+                import threading; threading.Thread(target=_w, daemon=True).start()
+
+            QTimer.singleShot(4500, _check_upd_bg)
+
+
 
 
 

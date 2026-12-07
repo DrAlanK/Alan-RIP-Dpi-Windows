@@ -580,3 +580,37 @@ class TunnelStreamVerifier:
         if (ip_val != "---") and cc_val:
             return f"{ip_val} ({cc_val})"
         return ip_val
+
+    # v1.7.0 tightened dead-probe budgets (ms)
+    TCP_PROBE_TIMEOUT_SEC = 1.1
+    FAST_PROBE_TIMEOUT_SEC = 2.4
+    DL_PROBE_TIMEOUT_SEC = 3.8
+    UL_PROBE_TIMEOUT_SEC = 4.0
+
+    @classmethod
+    def ping_active_tunnel_e2e(cls, http_port: int, timeout: float = 2.4) -> int:
+        """
+        100% genuine End-to-End ping through the active tunnel proxy.
+        Returns real RTT in ms, or -1 on timeout/error (NEVER returns cached values).
+        """
+        port = int(http_port or 0)
+        if port <= 0:
+            return -1
+        sess = cls._make_proxy_session(port)
+        try:
+            for url in ("https://www.gstatic.com/generate_204", "http://cp.cloudflare.com/generate_204"):
+                t0 = time.perf_counter()
+                try:
+                    r = sess.get(url, timeout=timeout, allow_redirects=False)
+                    ms = int((time.perf_counter() - t0) * 1000)
+                    if r.status_code in (200, 204):
+                        return max(1, ms)
+                except Exception:
+                    continue
+            return -1
+        finally:
+            try:
+                sess.close()
+            except Exception:
+                pass
+

@@ -14,6 +14,7 @@ from alan_dpi.engine.models import BypassVector, VECTOR_REGISTRY
 from alan_dpi.engine.mutator import TlsByteMutator
 
 import collections
+from alan_dpi.engine.warm_pool import WarmSocketPool, AdaptiveRacingDialer
 
 BRIDGE_TUNING = {
     "rcvbuf": 262144,
@@ -158,6 +159,7 @@ class FullDuplexMutatorBridge:
         raw_passthrough: bool = False,
         flush_existing_pool: bool = False,
     ):
+        if hasattr(self, '_warm_pool'): self._warm_pool.clear()
         clean_host = (remote_host or "").strip()
         with self._lock:
             host_changed = clean_host and (clean_host != self.remote_host)
@@ -180,6 +182,7 @@ class FullDuplexMutatorBridge:
             self.drop_active_connections()
 
     def drop_active_connections(self):
+        if hasattr(self, '_warm_pool'): self._warm_pool.clear()
         with self._lock:
             socks = list(self._active_sockets)
             self._active_sockets.clear()
@@ -205,6 +208,7 @@ class FullDuplexMutatorBridge:
         threading.Thread(target=self._accept_loop, daemon=True).start()
 
     def stop(self):
+        if hasattr(self, '_warm_pool'): self._warm_pool.stop()
         self.running = False
         if self._server_sock is not None:
             try:
@@ -241,7 +245,78 @@ class FullDuplexMutatorBridge:
         except Exception:
             pass
 
-    def _dial_remote(self, host: str, port: int, bind_ip: str) -> socket.socket:
+    def _ensure_v170_dial_engines(self) -> None:
+        if not hasattr(self, '_warm_pool'):
+            self._warm_pool = WarmSocketPool(log_fn=getattr(self, '_log', None))
+        if not hasattr(self, '_racing_dialer'):
+            self._racing_dialer = AdaptiveRacingDialer(log_fn=getattr(self, '_log', None))
+        if not hasattr(self, '_race_alt_ips'):
+            self._race_alt_ips = []
+        if not hasattr(self, '_warm_pool_enabled'):
+            self._warm_pool_enabled = True
+        if not hasattr(self, '_racing_enabled'):
+            self._racing_enabled = True
+        if not hasattr(self, '_needs_race_next'):
+            self._needs_race_next = True
+
+    def configure_v170_acceleration(self, warm_pool: bool = True, racing: bool = True, alt_ips=None) -> None:
+        self._ensure_v170_dial_engines()
+        self._warm_pool_enabled = bool(warm_pool)
+        self._racing_enabled = bool(racing)
+        if alt_ips is not None:
+            self._race_alt_ips = [str(x).strip() for x in alt_ips if str(x).strip()][:3]
+        if not self._warm_pool_enabled:
+            self._warm_pool.stop()
+        elif getattr(self, 'remote_host', '') and int(getattr(self, 'remote_port', 0) or 0) > 0:
+            self._warm_pool.configure(
+                self.remote_host, int(self.remote_port),
+                bind_ip=getattr(self, 'physical_bind_ip', '') or '',
+                tune_fn=getattr(self, '_tune_socket', None),
+                enabled=True,
+            )
+
+    def notify_early_rst(self) -> None:
+        self._ensure_v170_dial_engines()
+        self._needs_race_next = True
+        self._warm_pool.clear()
+        if getattr(self, 'remote_host', ''):
+            self._racing_dialer.mark_failed(self.remote_host)
+
+    def flush_warm_pool(self) -> None:
+        if hasattr(self, '_warm_pool'):
+            self._warm_pool.clear()
+
+    def get_traffic_counters(self):
+        return int(getattr(self, 'rx_bytes_total', 0) or 0), int(getattr(self, 'tx_bytes_total', 0) or 0)
+
+    def _dial_remote(self, *args, **kwargs):
+        self._ensure_v170_dial_engines()
+        r_host = str(getattr(self, 'remote_host', '') or '').strip()
+        r_port = int(getattr(self, 'remote_port', 0) or 0)
+        bind_ip = str(getattr(self, 'physical_bind_ip', '') or '').strip()
+        tune_fn = getattr(self, '_tune_socket', None)
+        if self._warm_pool_enabled and r_host and r_port > 0:
+            warm_s = self._warm_pool.acquire(r_host, r_port)
+            if warm_s is not None:
+                return warm_s
+        if self._racing_enabled and self._needs_race_next and self._race_alt_ips and r_host and r_port > 0:
+            cands = [(r_host, r_port)] + [(ip, r_port) for ip in self._race_alt_ips if ip != r_host]
+            s_win, win_t, ms = self._racing_dialer.race_connect(cands, bind_ip=bind_ip, tune_fn=tune_fn)
+            if s_win is not None:
+                self._needs_race_next = False
+                if win_t[0] and win_t[0] != r_host:
+                    self.remote_host = win_t[0]
+                    self._log(f'[Racing] Faster path won in {int(ms)}ms -> {win_t[0]}:{win_t[1]}')
+                if self._warm_pool_enabled:
+                    self._warm_pool.configure(self.remote_host, r_port, bind_ip=bind_ip, tune_fn=tune_fn, enabled=True)
+                return s_win
+        sock = self._dial_remote_orig(*args, **kwargs)
+        if sock is not None and self._warm_pool_enabled and r_host and r_port > 0:
+            self._needs_race_next = False
+            self._warm_pool.configure(r_host, r_port, bind_ip=bind_ip, tune_fn=tune_fn, enabled=True)
+        return sock
+
+    def _dial_remote_orig(self, host: str, port: int, bind_ip: str) -> socket.socket:
         remote = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._tune_socket(remote, is_remote=True)
         remote.settimeout(7.0)

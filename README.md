@@ -1,9 +1,9 @@
 <div align="center">
   <img src="assets/alanripdpi.png" alt="Alan-RIP-Dpi" width="240" />
-  <h1>Alan-RIP-Dpi (Windows Desktop) — v1.6.1</h1>
-  <p><b>Adaptive Anti-DPI Engine, Pro NetOps 5-Tab Control Center, Super DNS Lab, Low-RAM Core & Xray Routing Client for Windows</b></p>
+  <h1>Alan-RIP-Dpi (Windows Desktop) — v1.7.0</h1>
+  <p><b>Adaptive Anti-DPI Engine, Carrier Memory, WarmSocketPool & Multi-Path Racing, XHTTP v26, Universal Multi-Port IP Scanner, Super DNS Lab & Xray Routing Client for Windows</b></p>
   <p>
-    <a href="https://github.com/DrAlanK/Alan-RIP-Dpi-Windows/releases/latest">Download Latest Release (v1.6.1)</a>
+    <a href="https://github.com/DrAlanK/Alan-RIP-Dpi-Windows/releases/latest">Download Latest Release (v1.7.0)</a>
     ·
     <a href="https://github.com/DrAlanK/Alan-RIP-Dpi-Android">Android Version (Alan-RIP-Dpi-Android)</a>
     ·
@@ -15,16 +15,16 @@
 
 ## معرفی اجمالی و تجربه کاربری (غیرفنی)
 
-**Alan-RIP-Dpi** یک کلاینت دسکتاپ متن‌باز، سبک و مهندسی‌شده برای ویندوز مبتنی بر هسته **Xray-core** است که پیچیدگی‌های فنی دور زدن فیلترینگ (DPI)، مقابله با مسمومیت DNS، رفع قفل شدن آپلود و سیاه‌چاله‌های PMTU منطقه‌ای، تفکیک برنامه‌ها و بهینه‌سازی مصرف سخت‌افزار را در یک رابط کاربری **Liquid Glass ذغالی-طلایی** گرد هم آورده است:
+**Alan-RIP-Dpi** یک کلاینت دسکتاپ متن‌باز، سبک و مهندسی‌شده برای ویندوز مبتنی بر هسته **Xray-core v26** است که پیچیدگی‌های فنی دور زدن فیلترینگ (DPI)، یادگیری هوشمند شبکه، شتاب‌دهی اتصال، اسکن چندپورتی دیتاسنترها، مقابله با مسمومیت DNS، تفکیک برنامه‌ها و بهینه‌سازی مصرف سخت‌افزار را در یک رابط کاربری **هیبریدی نئومورفیسم و Liquid Glass ذغالی-طلایی** گرد هم آورده است:
 
-- **مرکز تنظیمات مهندسی شبکه (Pro NetOps — ۵ تب تخصصی):** شامل ۳ پروفایل آماده یک‌کلیکی (**تعادل**، **فوق‌سبک و کم‌مصرف**، **نهایت سرعت و گیمینگ**) به همراه دکمه **«ذخیره و اعمال فوری (Hot-Reload)»** برای بروزرسانی لحظه‌ای اتصال فعال بدون قطع و وصل دستی.
-- **آزمایشگاه فوق‌پیشرفته DNS (Super DNS Lab):** سه معماری تخصصی (**Split-Horizon ایران**، **Zero-Leak ضد نشت ۱۰۰٪** و **FakeDNS Turbo**)، ربایش اجباری پورت ۵۳ روی هسته، پشتیبانی از `DoH / DoT / Bootstrap / EDNS Client IP`، جدول استاتیک `Hosts`، **بنچمارک هم‌زمان DNS با تشخیص مسمومیت `10.10.34.x`** و دکمه پاکسازی کش DNS ویندوز (`ipconfig /flushdns`).
-- **موتور بهینه‌سازی سخت‌افزار (Low-RAM / Low-CPU Engine):** کنترل مستقیم سقف رم هسته Xray (`GOMEMLIMIT` و `GOGC`)، استخر بافر بدون تخصیص مجدد در سوکت‌ها، توقف خودکار انیمیشن‌ها و آزادسازی Working Set ویندوز هنگام رفتن به System Tray/Minimize، حالت اقتصادی (**Eco Mode**) و مانیتور زنده مصرف RAM همراه با دکمه **آزادسازی فوری RAM**.
-- **نگهبان زنده اتصال (Connection Watchdog & Auto-Heal):** پایش کم‌مصرف سلامت واقعی عبور ترافیک در پس‌زمینه و ترمیم خودکار اتصال در صورت افت ناگهانی یا سیاه‌چاله شدن مسیر.
-- **اتصال خودکار هوشمند، حفظ نام اصلی کانفیگ‌ها و ایمپورت سریع:** تشخیص هوشمند کلیپ‌بورد (سابسکریپشن، کانفیگ مستقیم، Base64)، ایمپورت فایل (Drag & Drop)، حفظ کامل نام دقیق کانفیگ‌ها (با ایموجی و فارسی)، و بروزرسانی تکی یا همگانی ساب‌ها.
-- **تست سه‌لایه واقعی Gemini و تشخیص IP دیتاسنتر:** بررسی واقعی دسترسی Gemini (حذف خطاهای مثبت کاذب کد HTTP 200 و تشخیص پیام تحریم منطقه‌ای و API گوگل) همراه با نمایش برچسب نوع IP خروجی (`DC` در برابر `ISP`).
-- **پشتیبانی کامل از پروتکل‌ها و جریان کاری سه‌مرحله‌ای (`Configs -> Lab -> Home`):** پشتیبانی از `VLESS`، `VMess`، `Trojan`، `Shadowsocks`، `SOCKS5`، `Hysteria2` و `TUIC` به همراه آزمایشگاه ۲۹ بردار ضد DPI با تست دانلود پیوسته `160KB` و سرعت واقعی آپلود `192KB`.
-- **تفکیک حرفه‌ای برنامه‌ها (Per-App Split) و TUN ضد سیاه‌چاله:** تفکیک ترافیک برنامه‌های ویندوز در سطح کرنل (IPv4/IPv6 + HTTP & SOCKS5 + مصرف صفر CPU در حالت خاموش) و حالت TUN با `MTU` قابل تنظیم.
+- **یادگیری خودکار شبکه (AlanCarrierMemory) و قفل قطعی متد (Strict Method Lock):** ذخیره نرخ موفقیت، میانگین متحرک پینگ (`EMA Latency`) و بهترین IP تمیز به تفکیک شبکه ویندوز (SSID وای‌فای یا آداپتور فعال) و اولویت‌بندی خودکار متدهای برنده؛ به همراه امکان قفل قطعی اتصال روی متد دلخواه بدون چرخش خودکار.
+- **شتاب‌دهی اتصال (WarmSocketPool + Racing چندمسیره + EMA RTT):** نگهداری ۳ سوکت TCP از پیش متصل با جایگزینی رویدادمحور (بدون Polling بیکار)، مسابقه هم‌زمان بین چند مسیر پس از اتصال اول یا RST زودهنگام و تشخیص سریع مرگ مسیر بر اساس RTT واقعی (`950ms` تا `3000ms`) همراه با Cooldown دوازده‌ثانیه‌ای.
+- **پشتیبانی کامل از XHTTP (Xray-core v26) و مسیریابی اختصاصی تلگرام (MTProto):** پارس و ساخت کامل `xhttpSettings` شامل `mode` (پیش‌فرض `auto`) و دیکد JSON پارامتر `extra` برای عملکرد پایدار پشت CDN، فعال‌سازی پیش‌فرض `sniffing.routeOnly = true` و هدایت مستقیم رنج دیتاسنترهای تلگرام (`149.154.160.0/20` و `91.108.x.x`) به پروکسی.
+- **مرکز هوشمند مخزن ابری (۳-تبه) و پینگ ۱۰۰٪ واقعی صفحه خانه:** دسترسی یک‌کلیکی از نوار کنترل خانه به تب‌های **موقعیت‌ها (کشورها)**، **فیلتر پروتکل و ترنسپورت** (`XHTTP`, `WS`, `gRPC`, `Reality`, `TLS`, `TCP`, `VLESS/VMess/Trojan/SS`) و **تست سرعت واقعی مخزن روی ۴ لاین موازی**؛ همراه با دکمه پینگ E2E واقعی داخل کارت پینگ خانه و ریست قطعی پینگ به `---` هنگام قطع اتصال.
+- **اسکنر جامع IP چندپلتفرمی و چندپورتی + دیتابیس تگ‌بندی‌شده `subnets.txt`:** ادغام‌شده در تب **رادار IP تمیز**؛ همگام‌سازی خودکار ۱۰ دیتاسنتر (`CLOUDFLARE`, `AKAMAI`, `FASTLY_RAILWAY`, `CLOUDFRONT`, `GCORE`, `ARVAN`, `EDGIO`, `BUNNY`, `GOOGLE_GCP`, `AZURE`) از گیت‌هاب، تشخیص خودکار دیتاسنتر و **POP** با CIDR و هدرهای پاسخ واقعی، ورودی متن/فایل `.txt`/`.csv` (تک IP، `IP:Port`، CIDR، رنج و دامنه با استخراج خودکار SNI)، اسکن چندپورتی با نمایش **Jitter (`±ms`)**، حالت **Gentle Mode (ضدبلاک ISP)** و تنظیم دستی `Worker / Timeout / Probes / Delay`.
+- **کلون سریع IP تمیز با حفظ `host` و `sni`:** جایگزینی ایمن آدرس روی VLESS/VMess/Trojan/XHTTP/WS/gRPC بدون آسیب به هدرهای CDN و نوا.
+- **مرکز تنظیمات Pro NetOps (۵ تب) و آزمایشگاه Super DNS:** سه معماری DNS (`Split-Horizon`، `Zero-Leak`، `FakeDNS Turbo`)، ربایش اجباری پورت ۵۳، `EDNS Client IP`، جدول `Hosts`، بنچمارک زنده DoH/UDP با تشخیص مسمومیت `10.10.34.x`، پاکسازی خودکار کش DNS (داخلی + ویندوز) و دکمه **ذخیره و اعمال فوری (Hot-Reload)**.
+- **بهینه‌سازی عمیق سخت‌افزار، Watchdog غیرفعال و `MTU = 1280`:** مهار رم Xray (`GOMEMLIMIT` / `GOGC` / `Policy BufferSize`)، استخر بافر ۳۲ کیلوبایتی، توقف کامل انیمیشن‌های تزئینی در پس‌زمینه و تب‌های غیرفعال، Watchdog غیرفعال بر مبنای عبور ترافیک واقعی (`rxDelta >= 2KB`، ۶۰/۱۰ ثانیه)، بررسی غیرمسدودکننده آپدیت گیت‌هاب هنگام اجرا و **پشتیبان‌گیری/بازیابی کامل JSON** (فایل و کلیپ‌بورد).
 
 > **نسخه اندروید:** برای استفاده روی موبایل، به ریپازیتوری رسمی اندروید در آدرس **[DrAlanK/Alan-RIP-Dpi-Android](https://github.com/DrAlanK/Alan-RIP-Dpi-Android)** مراجعه کنید.
 
@@ -40,65 +40,55 @@
 
 ## معماری فنی و نحوه عملکرد موتور (Technical Architecture)
 
-### ۱. نحوه قرارگیری Mutator، Super DNS و Hardware Engine در کنار هسته `Xray-core`
-
-در معماری `Alan-RIP-Dpi v1.6.1`، هسته استاندارد `xray.exe` تحت محدودیت حافظه Go Runtime (`GOMEMLIMIT` / `GOGC` / `Policy BufferSize`) وظیفه رمزنگاری پروتکل‌ها، اجرای معماری **Super DNS Lab** (با `Port-53 Hijack` و `FakeDNS`)، قوانین **فایروال و مسیریابی** و کارت شبکه مجازی `Wintun` (`AlanTUN`) را بر عهده دارد و ترافیک خروجی را از طریق پل دوطرفه ضد DPI عبور می‌دهد:
+### ۱. زنجیره پردازش ترافیک در `Alan-RIP-Dpi v1.7.0`
 
 ```text
-[ Windows Apps / Per-App Split Gateway (:10811) / AlanTUN (MTU 1360) ]
+[ Windows Apps / Per-App Split Gateway (:10811) / AlanTUN (MTU 1280) ]
            │
-           ▼  (SOCKS5 :10808 / HTTP :10809 / LAN 0.0.0.0 / Port-53 Hijack)
-   [ Xray-Core Engine ]  ──(Low-RAM Policy + Super DNS Lab + uTLS/Mux/ACL)
+           ▼  (SOCKS5 :10808 / HTTP :10809 / routeOnly=true / Port-53 Hijack)
+   [ Xray-Core v26 Engine ]  ──(XHTTP + MTProto Routing + Super DNS Lab + Low-RAM Policy)
            │
            ▼  (Local Loopback 127.0.0.1:20809)
-[ FullDuplexMutatorBridge ] ──(Reusable Buffer Pool + VEC-00..VEC-28 Mutation)
+[ FullDuplexMutatorBridge ]  ──(WarmSocketPool + Multi-Path Racing + EMA RTT + VEC-00..28)
            │
-           ▼  (Physical NIC Direct Socket / Configurable RCV/SND/MSS / Loop-Free)
+           ▼  (Physical NIC Direct Socket / BufferPool 32KB / Loop-Free)
    [ Remote Edge / Server ]
 ```
 
-### ۲. مرکز مهندسی شبکه (Pro NetOps — ۵ تب تخصصی)
+### ۲. موتورهای کلیدی نسخه `v1.7.0`
 
-1. **هسته و پروتکل:** اشتراک‌گذاری شبکه محلی (`Allow LAN 0.0.0.0`)، مسدودسازی `QUIC (UDP 443)`، تنظیمات `Sniffing` (`HTTP/TLS/QUIC/FakeDNS`)، جعل `uTLS Fingerprint`، کنترل `ALPN`، `AllowInsecure`، `Mux.Cool` (با محافظت خودکار از `XTLS-Vision`) و **نگهبان زنده اتصال (Watchdog & Auto-Heal)**.
-2. **آزمایشگاه DNS (Super DNS Lab):** سه معماری `Split-Horizon`، `Zero-Leak` و `FakeDNS Turbo`، سرورهای DoH/DoT اصلی و پشتیبان، DNS مستقیم ایران با `expectIPs: ["geoip:ir"]`، `Bootstrap DNS`، سپر `Port-53 Hijack`، `EDNS Client IP`، جدول استاتیک `Hosts`، بنچمارک زنده RFC 1035 با تشخیص مسمومیت `10.10.34.x` و پاکسازی کش DNS ویندوز.
-3. **فایروال و مسیریابی (ACL):** انتخاب `domainStrategy` (`IPIfNonMatch` / `AsIs` / `IPOnDemand`)، مسدودسازی تبلیغات و ردیاب‌ها (`geosite:category-ads-all`)، معافیت شبکه محلی (`geoip:private`) و لیست‌های سفارشی `Force-Proxy`، `Direct` و `Block`.
-4. **سوکت و ضد فیلتر (Layer-4 Tuning):** کنترل `TUN MTU`، `TCP MSS Clamp`، بافرهای نامتقارن `SO_RCVBUF / SO_SNDBUF`، `TCP_NODELAY`، `TCP Fast Open (TFO)`، `KeepAlive` و `Native Xray TLS Fragment`.
-5. **سخت‌افزار و بهینه‌سازی (RAM/CPU):** مانیتور زنده RAM (پایتون + Xray + تردها از طریق Win32 API)، کنترل `GOMEMLIMIT`، `GOGC`، `Policy BufferSize`، `Idle Socket Reaper`، سقف خطوط کنسول لاگ، `Eco Mode` و آزادسازی فوری RAM (`SetProcessWorkingSetSize + GC`).
+- **حافظه شبکه و قفل متد (`carrier_memory.py`):** تفکیک خودکار بر اساس SSID وای‌فای یا گیت‌وی آداپتور فعال ویندوز، ذخیره نرخ موفقیت و `EMA Latency` در `configs/carrier_memory.json` و اعمال قفل قطعی متد (`Strict Method Lock`) در `build_vector_plan` و `Watchdog`.
+- **استخر سوکت گرم و Racing (`warm_pool.py`):** نگهداری تا ۳ سوکت پیش‌متصل با Debounce دوثانیه‌ای بدون مصرف CPU در حالت بیکار + مسابقه هم‌زمان روی ۲ تا ۳ مسیر متمایز با مهلت تطبیقی `EMA RTT (950ms..3000ms)` و `Cooldown 12s`.
+- **اسکنر جامع IP و دیتابیس دیتاسنتر (`subnet_scanner.py`):** پارسر تگ‌بندی‌شده `subnets.txt` (۱۰ دیتاسنتر + کش محلی)، تشخیص POP از هدرهای `cf-ray`، `x-amz-cf-pop`، `x-served-by`، `AkamaiGHost`، `ArvanCloud`، `BunnyCDN`، `Gcore`، `Edgio` و `Azure`، محاسبه Jitter و حالت Gentle Mode ضدبلاک ISP.
+- **پشتیبان‌گیری اتمی کامل (`backup_manager.py`):** خروجی و ورودی یکپارچه فایل `.json` و کلیپ‌بورد شامل کل کانفیگ‌ها، ساب‌ها، تنظیمات NetOps/DNS/Routing، قفل متد، سرورهای DoH سفارشی و حافظه یادگیری شبکه.
 
-### ۳. خانواده بردارهای عبوری (`VEC-00` تا `VEC-28` — ۲۹ بردار تخصصی)
-
-- **سپر سیاه‌چاله PMTU و ضد قفل ۱۶ کیلوبایتی منطقه‌ای (`VEC-27` و `VEC-28`):** برش استاندارد ۴رکوردی TLS 1.3 با قفل سگمنت زیر `1180B` (`VEC-27`) و تقطیع نامتقارن پروازهای ۱ تا ۶ روی سقف `920B` (`VEC-28`) برای شبکه‌های استانی و دکل‌های موبایل.
-- **بردارهای پرچمدار ضد قفل آپلود (`VEC-24` تا `VEC-26`):** تقطیع مرز رکورد روی نقاط دامنه با `CWND Pacing`، شکست امضای طول بسته‌های `0x17` و دور زدن `TSO/LSO` کارت شبکه ویندوز.
-- **بردارهای تزریق خارج از باند (`MSG_OOB Structural Desync`) و برش هندسی رکورد:** ارسال بایت‌های فریب با پرچم `URG` روی آفست‌های حساس و شکستن `ClientHello` به چند رکورد استاندارد `0x16`.
-
-### ۴. راستی‌آزمایی واقعی جریان، Gemini سه‌لایه و Per-App Gateway
-
-- **تست واقعی جریان (`verifier.py`):** تست دانلود پیوسته `160KB` + سرعت واقعی آپلود `192KB` + بررسی سه‌لایه Gemini (تشخیص IP دیتاسنتر در برابر خانگی، بازرسی HTML خطای تحریم منطقه‌ای و بررسی API گوگل).
-- **موتور Per-App Split Tunneling (`per_app_proxy.py`):** مسیر سریع با مصرف صفر CPU در حالت خاموش، شناسایی پردازش مالک اتصال در سطح کرنل ویندوز (`GetExtendedTcpTable`) روی IPv4/IPv6 با کش محدود و بدون نشت رم.
-
-### ۵. ساختار پروژه
+### ۳. ساختار پروژه
 
 ```plaintext
 Alan-RIP-Dpi/
 ├── main.py                      # نقطه ورود، مدیریت فونت‌ها و همگام‌ساز ترد اصلی Qt
 ├── build_release.ps1            # اسکریپت ساخت نسخه پرتابل ویندوز (PyInstaller)
-├── core/                        # باینری‌های هسته (xray.exe, wintun.dll, geoip/geosite)
+├── core/                        # باینری‌های هسته (xray.exe v26, wintun.dll, geoip/geosite)
 ├── assets/                      # لوگوها (alanripdpi.png)، آیکون‌ها و فونت‌های باندل‌شده
 └── alan_dpi/
     ├── engine/
-    │   ├── models.py            # مدل‌های داده، تنظیمات Pro NetOps و رجیستری ۲۹ بردار
+    │   ├── models.py            # مدل‌های داده، تنظیمات v1.7.0 (MTU=1280) و ۲۹ بردار
+    │   ├── carrier_memory.py    # یادگیری خودکار شبکه/اپراتور (EMA) و قفل قطعی متد
+    │   ├── warm_pool.py         # WarmSocketPool (۳ سوکت) و AdaptiveRacingDialer (EMA RTT)
+    │   ├── subnet_scanner.py    # پارسر subnets.txt، تشخیص دیتاسنتر/POP و اسکنر چندپورتی
+    │   ├── backup_manager.py    # پشتیبان‌گیری و بازیابی کامل JSON (فایل و کلیپ‌بورد)
     │   ├── mutator.py           # پارسر بایتی ClientHello، برش چندپروازه 0x17 و Offload Bypass
-    │   ├── bridge.py            # پراکسی Full-Duplex با استخر بافر کم‌مصرف، CWND و PMTU Guard
-    │   ├── xray_driver.py       # کامپایلر Xray، موتور Super DNS Lab، Policy کم‌رم و ACL
+    │   ├── bridge.py            # پراکسی Full-Duplex با استخر بافر 32KB، Racing و PMTU Guard
+    │   ├── xray_driver.py       # کامپایلر Xray v26 (XHTTP + MTProto + Super DNS + Low-RAM)
     │   ├── clean_ip.py          # رادار CIDR کلودفلر با تستر MemoryBIO و فیلتر محافظ PaaS
-    │   ├── verifier.py          # تستر دانلود 160KB، آپلود 192KB و راستی‌آزمایی سه‌لایه Gemini/DC
+    │   ├── verifier.py          # پینگ واقعی E2E، دانلود 160KB، آپلود 192KB و Gemini سه‌لایه
     │   ├── per_app_proxy.py     # گیت‌وی تفکیک برنامه‌ها (IPv4/IPv6 + مسیر صفر CPU در حالت خاموش)
-    │   ├── doh_shield.py        # سپر رمزنگاری DNS (DNS-over-HTTPS)
-    │   ├── tun_manager.py       # مدیریت کارت مجازی Wintun، جدول Route و ارتقای UAC
-    │   ├── updater.py           # سرویس بررسی خودکار آخرین ریلیز از GitHub API
-    │   ├── autopilot.py         # ماشین حالت هوشمند، DNS Benchmark، مانیتور RAM و Watchdog
-    │   └── qt_adapter.py        # پل ارتباطی سیگنال‌ها و صف Thread-Safe رابط گرافیکی
-    └── ui/                      # رابط Liquid Glass ذغالی-طلایی (Home, Configs, Lab, Settings, Logs, About)
+    │   ├── doh_shield.py        # سپر و اسکنر DNS-over-HTTPS (DNSveil)
+    │   ├── tun_manager.py       # مدیریت کارت مجازی Wintun (MTU 1280)، جدول Route و UAC
+    │   ├── updater.py           # سرویس بررسی غیرمسدودکننده آخرین ریلیز GitHub
+    │   ├── autopilot.py         # ماشین حالت هوشمند، Watchdog غیرفعال، DNS Bench و Repo SpeedTest
+    │   └── qt_adapter.py        # پل Thread-Safe رابط گرافیکی با محافظ ضدبازگشت select_config
+    └── ui/                      # رابط هیبریدی نئومورفیسم / Liquid Glass با کنترلر صفر-CPU پس‌زمینه
 ```
 
 ---
@@ -107,7 +97,7 @@ Alan-RIP-Dpi/
 
 این پروژه بر پایه‌ی کارهای متن‌باز زیر ساخته شده است و از همه‌ی توسعه‌دهندگانشان سپاسگزاریم:
 
-- [Xray-core](https://github.com/XTLS/Xray-core) — هسته‌ی اصلی مسیریابی و پروتکل‌ها (VLESS, VMess, Trojan, Shadowsocks, SOCKS5, Hysteria2, TUIC) تحت لایسنس MPL-2.0.
+- [Xray-core](https://github.com/XTLS/Xray-core) — هسته‌ی اصلی مسیریابی و پروتکل‌ها (VLESS, VMess, Trojan, Shadowsocks, SOCKS5, Hysteria2, TUIC, XHTTP) تحت لایسنس MPL-2.0.
 - [Wintun](https://www.wintun.net/) — درایور کارت شبکه‌ی مجازی لایه ۳ برای حالت TUN (ساخته‌ی تیم WireGuard).
 - [Qt for Python (PySide6)](https://www.qt.io/qt-for-python) — چارچوب رابط گرافیکی.
 - [PyInstaller](https://pyinstaller.org/) — ساخت نسخه‌ی Portable.

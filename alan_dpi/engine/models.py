@@ -7,7 +7,7 @@ from typing import Dict, List, Tuple
 
 
 APP_NAME = "Alan-RIP-Dpi"
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.7.0"
 
 
 COUNTRY_METADATA: Dict[str, Tuple[str, str]] = {
@@ -287,7 +287,7 @@ class EngineSettings:
     system_proxy_enabled: bool = True
     tun_enabled: bool = False
     tun_auto_download: bool = False
-    tun_mtu: int = 1400
+    tun_mtu: int = 1280
     tun_dns: str = "1.1.1.1"
 
     sub_auto_update_hours: int = 6
@@ -333,7 +333,7 @@ class EngineSettings:
     allow_lan: bool = False
     block_quic_udp443: bool = True
     sniffing_enabled: bool = True
-    sniffing_route_only: bool = False
+    sniffing_route_only: bool = True
     xray_log_level: str = "error"
     tls_fingerprint_override: str = "keep"
     tls_alpn_override: str = "keep"
@@ -378,6 +378,13 @@ class EngineSettings:
     watchdog_enabled: bool = True
     watchdog_interval_sec: int = 25
     watchdog_auto_heal: bool = True
+    strict_method_lock: bool = False
+    locked_vector_id: str = ""
+    carrier_memory_enabled: bool = True
+    warm_pool_enabled: bool = True
+    racing_enabled: bool = True
+    telegram_mtproto_routing: bool = True
+    subnets_repo_url: str = "https://raw.githubusercontent.com/DrAlanK/Alan-RIP-Dpi/refs/heads/main/subnets.txt"
 
     def to_dict(self) -> dict:
         return asdict(self)

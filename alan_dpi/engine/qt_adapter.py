@@ -169,7 +169,16 @@ class AlanQtBackendController(QObject):
     def get_selected_index(self) -> int:
         return self.engine.get_selected_index()
 
-    def select_config(self, index_or_uid: Any):
+    def select_config(self, *args, **kwargs):
+        if getattr(self, '_in_select_config', False):
+            return None
+        self._in_select_config = True
+        try:
+            return self._select_config_internal(*args, **kwargs)
+        finally:
+            self._in_select_config = False
+
+    def _select_config_internal(self, index_or_uid: Any):
         self.engine.select_config(index_or_uid)
 
     def import_configs(self, raw_text: str, group_tag: str = "Manual") -> int:
@@ -355,3 +364,54 @@ class AlanQtBackendController(QObject):
     def shutdown(self):
         self._ui_pump.stop()
         self.engine.shutdown()
+
+    def ping_active_tunnel_real(self) -> int:
+        return self.engine.ping_active_tunnel_real()
+
+    def flush_all_dns_caches(self, include_os: bool = False) -> str:
+        return self.engine.flush_all_dns_caches(include_os=include_os)
+
+    def set_strict_method_lock(self, locked: bool, vector_id: str = '') -> dict:
+        return self.engine.set_strict_method_lock(locked=locked, vector_id=vector_id)
+
+    def get_carrier_memory_summary(self) -> dict:
+        return self.engine.get_carrier_memory_summary()
+
+    def clear_carrier_memory(self) -> dict:
+        return self.engine.clear_carrier_memory()
+
+    def export_full_backup(self, file_path: str = ''):
+        return self.engine.export_full_backup(file_path=file_path)
+
+    def import_full_backup(self, raw_json_or_path: str):
+        return self.engine.import_full_backup(raw_json_or_path)
+
+    def sync_subnets_database(self, custom_url: str = ''):
+        return self.engine.sync_subnets_database(custom_url=custom_url)
+
+    def get_subnet_datacenters(self):
+        return self.engine.get_subnet_datacenters()
+
+    def start_universal_ip_scan(self, options: dict, on_row=None, on_progress=None, on_done=None) -> None:
+        self.engine.start_universal_ip_scan_async(options, on_row=on_row, on_progress=on_progress, on_done=on_done)
+
+    def stop_universal_ip_scan(self) -> None:
+        self.engine.stop_universal_ip_scan()
+
+    def get_auto_pool_protocols(self):
+        return self.engine.get_auto_pool_protocols()
+
+    def set_auto_protocol_filter(self, proto_key: str) -> str:
+        return self.engine.set_auto_protocol_filter(proto_key)
+
+    def get_selected_auto_protocol(self) -> str:
+        return self.engine.get_selected_auto_protocol()
+
+    def start_repo_speedtest(self, limit: int = 12, on_row=None, on_done=None) -> None:
+        self.engine.start_repo_speedtest_async(limit=limit, on_row=on_row, on_done=on_done)
+
+    def stop_repo_speedtest(self) -> None:
+        self.engine.stop_repo_speedtest()
+
+    def connect_repo_node_by_uri(self, uri: str, name: str = '') -> bool:
+        return self.engine.connect_repo_node_by_uri(uri=uri, name=name)
