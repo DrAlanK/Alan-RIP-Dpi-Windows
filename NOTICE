@@ -1,0 +1,34 @@
+Alan-RIP-Dpi (Windows Desktop) — Legal & Attribution Notice
+Original Author: DrAlanK
+Repository: https://github.com/DrAlanK/Alan-RIP-Dpi-Windows
+License: GNU Affero General Public License v3.0 (GNU AGPL-3.0) with Section 7 Terms
+
+This file supplements the GNU AGPL-3.0 license in LICENSE with permissible
+additional terms under Section 7 of GNU AGPL-3.0:
+
+1. Section 7(b) — Mandatory Attribution (Credit Requirement):
+   Any fork, port, modified version, or derivative project that uses, adapts,
+   or incorporates code or Anti-DPI / VEC bypass methods from Alan-RIP-Dpi-Windows
+   MUST retain clear and prominent attribution and a direct link to DrAlanK
+   (https://github.com/DrAlanK/Alan-RIP-Dpi-Windows) in its README, NOTICE
+   file, core source file headers, and the application's About / Credits screen.
+
+2. Section 7(c) — Integrity of Origin for Core & VEC Methods:
+   Modified versions and forks MUST clearly state that they are modified works
+   and MUST NOT misrepresent or claim the Anti-DPI engine or VEC bypass methods
+   (VEC-00 through VEC-28 and related VEC methods) as their own original
+   invention or creation.
+
+3. Section 7(e) — Trademark & Brand Restriction:
+   Forks and derivative distributions are NOT permitted to use the "Alan-RIP-Dpi"
+   name or brand identity and MUST be released under their own distinct name and
+   logo.
+
+4. Third-Party Notices:
+   - Xray-core: Licensed under the Mozilla Public License 2.0 (MPL-2.0).
+     See https://github.com/XTLS/Xray-core
+   - Wintun: Virtual network driver components by the WireGuard team under
+     their respective open-source terms (https://www.wintun.net/).
+   - Qt for Python (PySide6), PyInstaller, Vazirmatn, JetBrains Mono, and
+     GeoIP/GeoSite databases remain governed by their respective licenses.
+   - Special acknowledgment to Floxu1 for the OOB (Out-of-Band) concept.

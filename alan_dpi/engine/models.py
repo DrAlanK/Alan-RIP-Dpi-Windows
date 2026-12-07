@@ -1,3 +1,6 @@
+# Copyright (c) 2026 DrAlanK (https://github.com/DrAlanK/Alan-RIP-Dpi-Windows)
+# Licensed under GNU AGPL-3.0; see LICENSE and NOTICE (Section 7b/7c/7e terms).
+
 import re
 import urllib.parse
 import uuid
