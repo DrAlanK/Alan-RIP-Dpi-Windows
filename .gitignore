@@ -1,4 +1,4 @@
-﻿__pycache__/
+__pycache__/
 *.py[cod]
 *.pyd
 *.spec
@@ -14,3 +14,15 @@ core/*.exe
 core/*.dll
 core/*.dat
 ship_v1.2.0.ps1
+# Build & local state
+installer/output/
+configs/subnets_cache.txt
+Alan_Audit_Sources/
+Alan_Audit_Sources.zip
+patch.py
+patch2.py
+# Auto-ignored before GitHub push
+push_to_github.py
+bin/*.exe
+bin/*.dll
+bin/*.dat

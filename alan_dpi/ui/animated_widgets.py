@@ -285,7 +285,32 @@ class NeuCard(QFrame):
         self._palette = palette
         self.update()
 
-    def paintEvent(self, _event) -> None:
+    def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
+        super().enterEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            # Hide outer sidebar nav-rail container box in Glassmorphism mode (leave ONLY the floating tab buttons!)
+            if any(isinstance(ch, NavRailButton) for ch in self.children()):
+                return
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            mode = str(getattr(self, '_neu_mode', '') or getattr(self, 'neu_mode', '')).lower()
+            render_frosted_surface(self, p, QRectF(self.rect()).adjusted(2.0, 2.0, -2.0, -2.0), radius=16.0, inner=('sunk' in mode or 'inset' in mode or 'well' in mode))
+            p.end()
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         w, h = float(self.width()), float(self.height())
         if w < 12.0 or h < 12.0:
             return
@@ -330,16 +355,28 @@ class VectorIconButton(QAbstractButton):
         self.update()
 
     def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
         self._hovered = True
         self.update()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
         self._hovered = False
         self.update()
         super().leaveEvent(event)
 
-    def paintEvent(self, _event) -> None:
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_vector_icon_btn(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(3.5, 3.5, self.width() - 7.0, self.height() - 7.0)
@@ -366,6 +403,14 @@ class VectorIconButton(QAbstractButton):
         pad = self.width() * 0.27
         icon_rect = QRectF(pad + shift, pad + shift, self.width() - 2.0 * pad, self.height() - 2.0 * pad)
         VectorIconPainter.draw_icon(painter, self._icon_name, icon_rect, col, stroke=1.75)
+
+    def mousePressEvent(self, event) -> None:
+        _trigger_glass_press(self, True, event)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        _trigger_glass_press(self, False, event)
+        super().mouseReleaseEvent(event)
 
 
 class ActionPillButton(QPushButton):
@@ -398,16 +443,28 @@ class ActionPillButton(QPushButton):
         self.update()
 
     def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
         self._hovered = True
         self.update()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
         self._hovered = False
         self.update()
         super().leaveEvent(event)
 
-    def paintEvent(self, _event) -> None:
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_action_pill(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(3.5, 3.5, self.width() - 7.0, self.height() - 7.0)
@@ -469,6 +526,14 @@ class ActionPillButton(QPushButton):
         base = super().sizeHint()
         return QSize(max(base.width(), _compute_safe_pill_min_width(self)), max(base.height(), 36))
 
+    def mousePressEvent(self, event) -> None:
+        _trigger_glass_press(self, True, event)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        _trigger_glass_press(self, False, event)
+        super().mouseReleaseEvent(event)
+
 
 class NavRailButton(QAbstractButton):
     def __init__(self, icon_name: str, i18n_key: str, parent=None):
@@ -485,27 +550,47 @@ class NavRailButton(QAbstractButton):
     def sizeHint(self) -> QSize:
         return QSize(82, 66)
 
-    def set_badge_count(self, count: int) -> None:
-        val = max(0, int(count))
-        if val != self._badge_count:
-            self._badge_count = val
-            self.update()
+    def set_badge_count(self, *args, **kwargs) -> None:
+        # v1.8.0 badges disabled
+        for _k, _v in list(vars(self).items()):
+            if 'badge' in _k.lower():
+                setattr(self, _k, 0 if isinstance(_v, int) else ('' if isinstance(_v, str) else None))
+        self.update()
 
     def set_palette_theme(self, palette: ThemePalette) -> None:
         self._palette = palette
         self.update()
 
     def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
         self._hovered = True
         self.update()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
         self._hovered = False
         self.update()
         super().leaveEvent(event)
 
-    def paintEvent(self, _event) -> None:
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        # v1.8.0 strip badges
+        for _bk, _bv in list(vars(self).items()):
+            if 'badge' in _bk.lower():
+                if isinstance(_bv, int) and _bv != 0:
+                    setattr(self, _bk, 0)
+                elif isinstance(_bv, str) and _bv:
+                    setattr(self, _bk, '')
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_nav_rail_btn(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(6.0, 4.5, self.width() - 12.0, self.height() - 9.0)
@@ -552,6 +637,14 @@ class NavRailButton(QAbstractButton):
             Qt.AlignmentFlag.AlignCenter,
             I18N.t(self._i18n_key),
         )
+
+    def mousePressEvent(self, event) -> None:
+        _trigger_glass_press(self, True, event)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        _trigger_glass_press(self, False, event)
+        super().mouseReleaseEvent(event)
 
 
 class AnimatedToggleSwitch(QAbstractButton):
@@ -600,7 +693,13 @@ class AnimatedToggleSwitch(QAbstractButton):
     def sizeHint(self) -> QSize:
         return QSize(50, 28)
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_toggle_switch(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -648,6 +747,26 @@ class AnimatedToggleSwitch(QAbstractButton):
         painter.setBrush(dot_col)
         painter.drawEllipse(knob_rect.center(), 2.3, 2.3)
 
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        _trigger_glass_press(self, True, event)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        _trigger_glass_press(self, False, event)
+        super().mouseReleaseEvent(event)
+
 
 class _NeuSegmentTabBtn(QPushButton):
     def __init__(self, text: str, parent=None):
@@ -663,16 +782,28 @@ class _NeuSegmentTabBtn(QPushButton):
         self.update()
 
     def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
         self._hovered = True
         self.update()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
         self._hovered = False
         self.update()
         super().leaveEvent(event)
 
-    def paintEvent(self, _event) -> None:
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_segment_tab_btn(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(3.0, 2.5, self.width() - 6.0, self.height() - 5.0)
@@ -698,6 +829,14 @@ class _NeuSegmentTabBtn(QPushButton):
 
         painter.setPen(fg)
         painter.drawText(rect.adjusted(4.0, 0.0, -4.0, -1.0), Qt.AlignmentFlag.AlignCenter, self.text())
+
+    def mousePressEvent(self, event) -> None:
+        _trigger_glass_press(self, True, event)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        _trigger_glass_press(self, False, event)
+        super().mouseReleaseEvent(event)
 
 
 class SegmentedControl(QFrame):
@@ -767,7 +906,28 @@ class SegmentedControl(QFrame):
             btn.set_palette_theme(palette)
         self.update()
 
-    def paintEvent(self, _event) -> None:
+    def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
+        super().enterEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            render_frosted_surface(self, p, QRectF(self.rect()).adjusted(2.0, 2.0, -2.0, -2.0), radius=14.0, inner=True)
+            p.end()
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         trough = QRectF(2.0, 2.0, self.width() - 4.0, self.height() - 4.0)
         draw_neu_inset(painter, trough, 13.0, self._palette, depth=4.0)
@@ -1126,7 +1286,13 @@ class NeuHeroStageBackdrop(QWidget):
         self._step_orbs()
         self.update()
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_hero_backdrop(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         w, h = float(self.width()), float(self.height())
         if w < 100.0 or h < 100.0:
             return
@@ -1266,6 +1432,18 @@ class NeuHeroStageBackdrop(QWidget):
 
         painter.restore()
 
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
+        super().leaveEvent(event)
+
 
 class FlagOrbitalHudWidget(QWidget):
     def __init__(self, parent=None):
@@ -1333,7 +1511,13 @@ class FlagOrbitalHudWidget(QWidget):
             self._bars[i] = self._bars[i] * 0.70 + target_h * 0.30
         self.update()
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_flag_orbital_hud(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -1424,6 +1608,18 @@ class FlagOrbitalHudWidget(QWidget):
             draw_neu_inset(painter, p_rect, 7.0, self._palette, depth=2.2)
             painter.setPen(p_col if self._palette.is_dark else QColor("#1E293B"))
             painter.drawText(p_rect, Qt.AlignmentFlag.AlignCenter, p_txt)
+
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
+        super().leaveEvent(event)
 
 
 class _HeroResizeFilter(QObject):
@@ -1695,14 +1891,14 @@ class AnimatedRadarCore(QWidget):
 
     def _tick(self) -> None:
         if self._phase == "CONNECTING":
-            self._angle = (self._angle + 6.2) % 360.0
-            self._pulse = (self._pulse + 0.13) % (2.0 * math.pi)
+            self._angle = (self._angle + 6.2) % 360000.0
+            self._pulse = (self._pulse + 0.13) % (2000.0 * math.pi)
         elif self._phase == "CONNECTED":
-            self._angle = (self._angle + 1.45) % 360.0
-            self._pulse = (self._pulse + 0.055) % (2.0 * math.pi)
+            self._angle = (self._angle + 1.45) % 360000.0
+            self._pulse = (self._pulse + 0.055) % (2000.0 * math.pi)
         else:
-            self._angle = (self._angle + 0.50) % 360.0
-            self._pulse = (self._pulse + 0.032) % (2.0 * math.pi)
+            self._angle = (self._angle + 0.50) % 360000.0
+            self._pulse = (self._pulse + 0.032) % (2000.0 * math.pi)
 
         self._flag_c1 = _lerp_color(self._flag_c1, self._tgt_c1, 0.12)
         self._flag_c2 = _lerp_color(self._flag_c2, self._tgt_c2, 0.12)
@@ -1717,7 +1913,13 @@ class AnimatedRadarCore(QWidget):
             self.clicked.emit()
         super().mouseReleaseEvent(event)
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_radar_orb(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -1838,6 +2040,18 @@ class AnimatedRadarCore(QWidget):
         flag_rect = QRectF(cx - 16.0, cy + 10.0, 32.0, 20.0)
         VectorFlagRenderer.draw_flag(painter, self._effective_code, flag_rect, radius=4.5, with_border=True)
 
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
+        super().leaveEvent(event)
+
 
 class KineticConnectButton(QPushButton):
     def __init__(self, parent=None):
@@ -1934,6 +2148,7 @@ class KineticConnectButton(QPushButton):
             self.setText(I18N.t("btn_connect"))
 
     def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
         self._hover_anim.stop()
         self._hover_anim.setStartValue(self._hover)
         self._hover_anim.setEndValue(1.0)
@@ -1946,13 +2161,20 @@ class KineticConnectButton(QPushButton):
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
         self._hover_anim.stop()
         self._hover_anim.setStartValue(self._hover)
         self._hover_anim.setEndValue(0.0)
         self._hover_anim.start()
         super().leaveEvent(event)
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_kinetic_connect(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -2029,6 +2251,18 @@ class KineticConnectButton(QPushButton):
         painter.drawText(txt_rect, Qt.AlignmentFlag.AlignCenter, label)
         VectorIconPainter.draw_icon(painter, icon_name, icon_rect, fg_col, stroke=2.0, angle=self._spin_angle)
 
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        _trigger_glass_press(self, True, event)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        _trigger_glass_press(self, False, event)
+        super().mouseReleaseEvent(event)
+
 
 class TacticalChronometerWidget(QWidget):
     def __init__(self, parent=None):
@@ -2073,7 +2307,13 @@ class TacticalChronometerWidget(QWidget):
             return (int(parts[2]) % 60) / 59.0
         return 0.0
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_chronometer(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -2123,6 +2363,18 @@ class TacticalChronometerWidget(QWidget):
             painter.drawRoundedRect(QRectF(bar_left, rect.bottom() - 4.0, bar_max_w, 2.2), 1.1, 1.1)
             painter.setBrush(QColor("#10B981"))
             painter.drawRoundedRect(QRectF(bar_left, rect.bottom() - 4.0, max(6.0, bar_max_w * prog), 2.2), 1.1, 1.1)
+
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
+        super().leaveEvent(event)
 
 
 SpoilerChronometer = TacticalChronometerWidget
@@ -2183,7 +2435,24 @@ class RouteTopologyStrip(QWidget):
         self._flow = (self._flow + spd) % 1.0
         self.update()
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            render_frosted_surface(self, p, QRectF(self.rect()).adjusted(2.0, 2.0, -2.0, -2.0), radius=13.0, inner=True)
+            p.end()
+            _orig_p = getattr(self, '_palette', None)
+            if _orig_p is not None:
+                self._palette = _make_transparent_glass_palette_clone(_orig_p)
+            try:
+                self._paint_event_neu_orig(event)
+            finally:
+                if _orig_p is not None:
+                    self._palette = _orig_p
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -2322,6 +2591,18 @@ class RouteTopologyStrip(QWidget):
             painter.setPen(pill_accent if self._palette.is_dark else QColor("#0F172A"))
             painter.drawText(t_rect, Qt.AlignmentFlag.AlignCenter, mid_txt)
 
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
+        super().leaveEvent(event)
+
 
 class LiveSparklineWidget(QWidget):
     def __init__(self, max_points: int = 32, stepped: bool = False, parent=None):
@@ -2349,7 +2630,13 @@ class LiveSparklineWidget(QWidget):
             self._samples = deque([0.0] * self._max_points, maxlen=self._max_points)
             self.update()
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
+        if UI_VISUAL_STYLE == 'glassmorphism':
+            _paint_glass_sparkline(self)
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -2433,6 +2720,18 @@ class LiveSparklineWidget(QWidget):
             painter.drawEllipse(tip, 2.1, 2.1)
 
         painter.restore()
+
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def enterEvent(self, event) -> None:
+        _trigger_glass_enter(self, event)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        _trigger_glass_leave(self)
+        super().leaveEvent(event)
 
 def _compute_safe_pill_min_width(btn) -> int:
     lbl = getattr(btn, "_label", None) or getattr(btn, "_text_lbl", None) or getattr(btn, "lbl", None)
@@ -2842,3 +3141,1664 @@ class PowerAwareTimerController(QObject):
                         a.resume()
                 except RuntimeError:
                     pass
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# ---- Safe attribute helpers for native Alan widgets in pure-glass mode ----
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# ==================== GLASS 3D BUBBLE & ORBIT RENDERERS ====================
+
+
+# ==================== v1.8.0 POLISHED BALANCED LIQUID GLASS + DYNAMIC i18n ENGINE ====================
+UI_VISUAL_STYLE: str = "neumorphic"
+UI_GLASS_LIGHT_MODE: bool = False
+_DRAW_ICON_SIG_CACHE = None
+
+_NAV_BILINGUAL_MAP = {
+    "home": ("خانه", "Home"),
+    "radar": ("خانه", "Home"),
+    "dashboard": ("خانه", "Home"),
+    "configs": ("کانفیگ‌ها", "Configs"),
+    "config": ("کانفیگ‌ها", "Configs"),
+    "layers": ("کانفیگ‌ها", "Configs"),
+    "nodes": ("کانفیگ‌ها", "Configs"),
+    "profiles": ("کانفیگ‌ها", "Configs"),
+    "server": ("کانفیگ‌ها", "Configs"),
+    "lab": ("آزمایشگاه", "Lab"),
+    "flask": ("آزمایشگاه", "Lab"),
+    "beaker": ("آزمایشگاه", "Lab"),
+    "test": ("آزمایشگاه", "Lab"),
+    "settings": ("تنظیمات", "Settings"),
+    "routing": ("تنظیمات", "Settings"),
+    "sliders": ("تنظیمات", "Settings"),
+    "gear": ("تنظیمات", "Settings"),
+    "tune": ("تنظیمات", "Settings"),
+    "logs": ("گزارش زنده", "Logs"),
+    "log": ("گزارش زنده", "Logs"),
+    "terminal": ("گزارش زنده", "Logs"),
+    "console": ("گزارش زنده", "Logs"),
+    "about": ("درباره", "About"),
+    "info": ("درباره", "About"),
+}
+_NAV_INDEX_FALLBACK = [
+    ("خانه", "Home"),
+    ("کانفیگ‌ها", "Configs"),
+    ("آزمایشگاه", "Lab"),
+    ("تنظیمات", "Settings"),
+    ("گزارش زنده", "Logs"),
+    ("درباره", "About"),
+]
+
+
+def get_global_ui_visual_style() -> str:
+    return UI_VISUAL_STYLE
+
+
+def is_app_persian(widget=None) -> bool:
+    """Detects live UI language (Persian vs English) dynamically from window/widget state."""
+    from PySide6.QtCore import Qt
+    if widget is not None:
+        try:
+            win = widget.window()
+            if win is not None:
+                for attr in ("_lang", "lang", "_language", "language", "_current_lang", "current_lang"):
+                    v = getattr(win, attr, None)
+                    if isinstance(v, str) and v.strip():
+                        return v.strip().lower().startswith("fa")
+                ctrl = getattr(win, "controller", None)
+                if ctrl is not None and hasattr(ctrl, "engine"):
+                    lg = getattr(ctrl.engine.settings, "language", "")
+                    if isinstance(lg, str) and lg.strip():
+                        return lg.strip().lower().startswith("fa")
+                return win.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        except Exception:
+            pass
+        try:
+            return widget.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        except Exception:
+            pass
+    return True
+
+
+def is_glass_light_mode(widget=None) -> bool:
+    global UI_GLASS_LIGHT_MODE
+    if widget is not None:
+        try:
+            win = widget.window()
+            if win is not None:
+                for attr in ("_is_dark", "is_dark", "_dark_mode", "dark_mode"):
+                    v = getattr(win, attr, None)
+                    if isinstance(v, bool):
+                        return not v
+                for attr in ("_theme_mode", "theme_mode", "_mode", "mode"):
+                    v = getattr(win, attr, None)
+                    if isinstance(v, str) and v.lower() in ("light", "day", "dark", "night"):
+                        return v.lower() in ("light", "day")
+                pal = getattr(win, "_palette", None) or getattr(win, "palette_obj", None) or getattr(widget, "_palette", None)
+                if pal is not None:
+                    if hasattr(pal, "is_dark") and isinstance(pal.is_dark, bool):
+                        return not pal.is_dark
+                    from PySide6.QtGui import QColor
+                    for k in ("canvas", "bg", "window_bg", "surface", "base_bg", "background"):
+                        cv = getattr(pal, k, None)
+                        if isinstance(cv, str) and cv.startswith("#"):
+                            return QColor(cv).lightness() > 130
+        except Exception:
+            pass
+    return bool(UI_GLASS_LIGHT_MODE)
+
+
+def set_glass_light_mode(is_light: bool, root_widget=None) -> None:
+    global UI_GLASS_LIGHT_MODE
+    UI_GLASS_LIGHT_MODE = bool(is_light)
+    if root_widget is not None and UI_VISUAL_STYLE == "glassmorphism":
+        root_widget._alan_glass_cached_key = None
+        build_window_frosted_backdrops(root_widget, is_light=UI_GLASS_LIGHT_MODE)
+
+
+def build_window_frosted_backdrops(win_widget, is_light=None) -> None:
+    """
+    Balanced luminous ambient backdrops + frosted blur cache:
+      - Dark Glass: Airy midnight-slate (#0E1628 -> #16223A) with refined champagne-gold, cyan & emerald glow
+      - Light Glass: Distinct cool mist-slate (#D2DFEE -> #E4ECF7) with vibrant pastel orbs so white frosted cards POP
+    """
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient
+
+    light = is_glass_light_mode(win_widget) if is_light is None else bool(is_light)
+    w = max(64, int(win_widget.width()))
+    h = max(64, int(win_widget.height()))
+    cache_key = (w, h, light)
+    if getattr(win_widget, "_alan_glass_cached_key", None) == cache_key and hasattr(win_widget, "_alan_glass_frosted") and not win_widget._alan_glass_frosted.isNull():
+        return
+
+    canvas = QPixmap(w, h)
+    p = QPainter(canvas)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    base_dim = min(w, h)
+
+    if light:
+        # Cool Luminous Slate-Mist Backdrop -> makes frosted white glass cards stand out sharply!
+        base_g = QLinearGradient(QPointF(0, 0), QPointF(w, h))
+        base_g.setColorAt(0.0, QColor("#CFDDF0"))
+        base_g.setColorAt(0.48, QColor("#DFE8F4"))
+        base_g.setColorAt(1.0, QColor("#D5E1EE"))
+        p.fillRect(0, 0, w, h, base_g)
+        orbs = (
+            (0.84, 0.14, base_dim * 0.46, QColor("#F0B44C"), 96),
+            (0.14, 0.28, base_dim * 0.46, QColor("#38BDF8"), 94),
+            (0.76, 0.78, base_dim * 0.44, QColor("#E5A93B"), 74),
+            (0.20, 0.84, base_dim * 0.44, QColor("#2DD4BF"), 82),
+            (0.50, 0.48, base_dim * 0.40, QColor("#818CF8"), 58),
+        )
+    else:
+        # Commanding Deep Obsidian + Bold Gold Dark Glass Backdrop (minimal blue, maximum presence!)
+        base_g = QLinearGradient(QPointF(0, 0), QPointF(w, h))
+        base_g.setColorAt(0.0, QColor("#05070B"))
+        base_g.setColorAt(0.48, QColor("#0A0C12"))
+        base_g.setColorAt(1.0, QColor("#06080D"))
+        p.fillRect(0, 0, w, h, base_g)
+        orbs = (
+            (0.84, 0.14, base_dim * 0.50, QColor("#F5B82E"), 172),
+            (0.14, 0.28, base_dim * 0.44, QColor("#D97706"), 122),
+            (0.76, 0.78, base_dim * 0.46, QColor("#EAB308"), 134),
+            (0.20, 0.84, base_dim * 0.40, QColor("#10B981"), 58),
+            (0.50, 0.46, base_dim * 0.38, QColor("#B45309"), 74),
+        )
+
+    p.setPen(Qt.PenStyle.NoPen)
+    for rx, ry, rad, col, alpha in orbs:
+        cx, cy = w * rx, h * ry
+        rg = QRadialGradient(QPointF(cx, cy), rad)
+        c0 = QColor(col); c0.setAlpha(alpha)
+        c1 = QColor(col); c1.setAlpha(int(alpha * 0.44))
+        c2 = QColor(col); c2.setAlpha(0)
+        rg.setColorAt(0.0, c0); rg.setColorAt(0.52, c1); rg.setColorAt(1.0, c2)
+        p.setBrush(rg)
+        p.drawEllipse(QPointF(cx, cy), rad, rad)
+
+    # Fine luminous refraction rings
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(255, 255, 255, 95) if light else QColor(245, 208, 107, 40), 1.35))
+    p.drawEllipse(QPointF(w * 0.60, h * 0.32), base_dim * 0.34, base_dim * 0.34)
+    p.setPen(QPen(QColor(56, 189, 248, 45) if light else QColor(217, 152, 38, 28), 1.2))
+    p.drawEllipse(QPointF(w * 0.22, h * 0.76), base_dim * 0.28, base_dim * 0.28)
+    p.end()
+
+    # Smooth frosted downsample/upsample layer
+    s1 = canvas.scaled(max(1, w // 4), max(1, h // 4), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    s2 = s1.scaled(max(1, w // 12), max(1, h // 12), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    s3 = s2.scaled(max(1, w // 4), max(1, h // 4), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    frosted = s3.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+    win_widget._alan_glass_raw = canvas
+    win_widget._alan_glass_frosted = frosted
+    win_widget._alan_glass_cached_key = cache_key
+
+
+def set_global_ui_visual_style(style_name: str, root_widget=None) -> str:
+    global UI_VISUAL_STYLE, UI_GLASS_LIGHT_MODE
+    s = str(style_name or "neumorphic").strip().lower()
+    UI_VISUAL_STYLE = "glassmorphism" if s == "glassmorphism" else "neumorphic"
+    if root_widget is not None:
+        from PySide6.QtWidgets import QWidget as _QW
+        UI_GLASS_LIGHT_MODE = is_glass_light_mode(root_widget)
+        if UI_VISUAL_STYLE == "glassmorphism":
+            root_widget._alan_glass_cached_key = None
+            build_window_frosted_backdrops(root_widget, is_light=UI_GLASS_LIGHT_MODE)
+        root_widget.update()
+        for w in root_widget.findChildren(_QW):
+            if UI_VISUAL_STYLE == "glassmorphism":
+                w.setMouseTracking(True)
+            w.update()
+    return UI_VISUAL_STYLE
+
+
+class _DeepHoverRelayFilter(QObject):
+    """Forwards mouse enter/move/leave from child widgets to a parent glass card."""
+
+    def __init__(self, target_card):
+        super().__init__(target_card)
+        self._target = target_card
+
+    def eventFilter(self, watched, event) -> bool:
+        from PySide6.QtCore import QEvent, QPointF
+        if UI_VISUAL_STYLE != "glassmorphism":
+            return False
+        et = event.type()
+        if et in (QEvent.Type.MouseMove, QEvent.Type.HoverMove):
+            try:
+                gp = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else watched.mapToGlobal(event.pos())
+                lp = self._target.mapFromGlobal(gp)
+                _ensure_glass_hover_state(self._target)
+                self._target._ag_mouse_pt = QPointF(lp)
+                if float(getattr(self._target, "_ag_hover_val", 0.0)) < 0.05:
+                    _trigger_glass_enter(self._target)
+                else:
+                    self._target.update()
+            except Exception:
+                pass
+        elif et == QEvent.Type.Enter:
+            _trigger_glass_enter(self._target)
+        elif et == QEvent.Type.Leave:
+            try:
+                from PySide6.QtGui import QCursor
+                lp = self._target.mapFromGlobal(QCursor.pos())
+                if not self._target.rect().contains(lp):
+                    _trigger_glass_leave(self._target)
+            except Exception:
+                pass
+        return False
+
+
+def _install_deep_hover_relay(card_widget) -> None:
+    if getattr(card_widget, "_ag_deep_relay_installed", False):
+        return
+    from PySide6.QtWidgets import QWidget as _QW
+    card_widget._ag_deep_relay_installed = True
+    flt = _DeepHoverRelayFilter(card_widget)
+    card_widget._ag_deep_relay_filter = flt
+    card_widget.setMouseTracking(True)
+    card_widget.installEventFilter(flt)
+    for ch in card_widget.findChildren(_QW):
+        ch.setMouseTracking(True)
+        ch.installEventFilter(flt)
+
+
+def _ensure_glass_hover_state(widget) -> None:
+    if hasattr(widget, "_ag_hover_val"):
+        return
+    from PySide6.QtCore import QEasingCurve, QVariantAnimation
+    widget.setMouseTracking(True)
+    widget._ag_hover_val = 0.0
+    widget._ag_mouse_pt = None
+    widget._ag_pressed = False
+
+    h_anim = QVariantAnimation(widget)
+    h_anim.setDuration(185)
+    h_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+    h_anim.valueChanged.connect(lambda v, _w=widget: (setattr(_w, "_ag_hover_val", float(v)), _w.update()))
+    widget._ag_hover_anim = h_anim
+
+
+def _trigger_glass_enter(widget, event=None) -> None:
+    if UI_VISUAL_STYLE != "glassmorphism":
+        return
+    _ensure_glass_hover_state(widget)
+    if event is not None and hasattr(event, "position"):
+        widget._ag_mouse_pt = event.position()
+    ha = widget._ag_hover_anim
+    ha.stop(); ha.setStartValue(widget._ag_hover_val); ha.setEndValue(1.0); ha.start()
+
+
+def _trigger_glass_move(widget, event) -> None:
+    if UI_VISUAL_STYLE != "glassmorphism":
+        return
+    _ensure_glass_hover_state(widget)
+    if hasattr(event, "position"):
+        widget._ag_mouse_pt = event.position()
+        widget.update()
+
+
+def _trigger_glass_leave(widget) -> None:
+    if UI_VISUAL_STYLE != "glassmorphism" or not hasattr(widget, "_ag_hover_anim"):
+        return
+    widget._ag_pressed = False
+    ha = widget._ag_hover_anim
+    ha.stop(); ha.setStartValue(widget._ag_hover_val); ha.setEndValue(0.0); ha.start()
+
+
+def _trigger_glass_press(widget, pressed: bool, event=None) -> None:
+    if UI_VISUAL_STYLE != "glassmorphism":
+        return
+    _ensure_glass_hover_state(widget)
+    widget._ag_pressed = bool(pressed)
+    if event is not None and hasattr(event, "position"):
+        widget._ag_mouse_pt = event.position()
+    widget.update()
+
+
+def render_frosted_surface(
+    widget,
+    painter,
+    rect,
+    radius: float = 14.0,
+    inner: bool = False,
+    accent: bool = False,
+    emerald: bool = False,
+    danger: bool = False,
+    active: bool = False,
+    pressed: bool = False,
+    circle: bool = False,
+) -> None:
+    """
+    Balanced Frosted Liquid Glass renderer (luminous airy Dark Glass + high-contrast crisp Light Glass).
+    NO sweep glint, NO neumorphic fallback.
+    """
+    from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+    from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainterPath, QPen, QRadialGradient
+
+    light = is_glass_light_mode(widget)
+    hp = float(getattr(widget, "_ag_hover_val", 0.0))
+    mpos = getattr(widget, "_ag_mouse_pt", None)
+    is_pressed = bool(pressed or getattr(widget, "_ag_pressed", False))
+    win = widget.window()
+
+    r = QRectF(rect)
+    if circle:
+        radius = min(r.width(), r.height()) / 2.0
+    if is_pressed:
+        r = r.adjusted(0.8, 1.0, -0.8, -0.4)
+    elif hp > 0.02 and not inner and not circle:
+        lift = hp * 0.65
+        r = r.adjusted(-lift * 0.2, -lift, lift * 0.2, -lift * 0.1)
+
+    painter.save()
+    painter.setPen(Qt.PenStyle.NoPen)
+
+    # 1. Depth shadow (crisp cool slate shadow in Light Glass so every card stands out!)
+    if not inner and not is_pressed:
+        for i in (3, 2, 1):
+            sh = (
+                QColor(30, 52, 90, int((28 // i) * (1.0 + hp * 0.28)))
+                if light
+                else QColor(0, 0, 0, int((28 // i) * (1.0 + hp * 0.22)))
+            )
+            painter.setBrush(sh)
+            if circle:
+                painter.drawEllipse(r.adjusted(-i * 0.4, i * 0.7, i * 0.4, i * 1.25))
+            else:
+                painter.drawRoundedRect(r.adjusted(-i * 0.35, i * 0.8, i * 0.45, i * 1.35), radius + i * 0.3, radius + i * 0.3)
+        if hp > 0.05 or active or accent:
+            aura_c = QColor("#10B981") if emerald else (QColor("#EF4444") if danger else QColor("#D49B35" if light else "#DFBE78"))
+            aura_c.setAlpha(int((18 if (active or accent) else 13) * max(hp, 0.75 if (active or accent) else 0.0)))
+            painter.setBrush(aura_c)
+            if circle:
+                painter.drawEllipse(r.adjusted(-2.4, -2.4, 2.4, 2.4))
+            else:
+                painter.drawRoundedRect(r.adjusted(-2.2, -2.2, 2.2, 2.2), radius + 1.8, radius + 1.8)
+
+    # 2. Clipped frosted backdrop slice with subtle optical refraction on hover
+    clip = QPainterPath()
+    if circle:
+        clip.addEllipse(r)
+    else:
+        clip.addRoundedRect(r, radius, radius)
+    painter.save()
+    painter.setClipPath(clip)
+
+    if hasattr(win, "_alan_glass_frosted") and not win._alan_glass_frosted.isNull():
+        org = widget.mapTo(win, QPoint(0, 0))
+        ref = hp * (2.6 if not inner else 1.1)
+        src_r = QRectF(
+            org.x() + r.left() + ref,
+            org.y() + r.top() + ref,
+            max(1.0, r.width() - ref * 2.0),
+            max(1.0, r.height() - ref * 2.0),
+        )
+        painter.drawPixmap(r, win._alan_glass_frosted, src_r)
+
+    # 3. Translucent frosted glass body wash (brighter airy Dark Glass + high-definition Light Glass)
+    wash = QLinearGradient(r.topLeft(), r.bottomRight())
+    p_shift = -20 if is_pressed else int(hp * 22)
+    if accent:
+        wash.setColorAt(0.0, QColor(253, 224, 102, max(170, min(248, 228 + p_shift))))
+        wash.setColorAt(1.0, QColor(217, 152, 18, max(160, min(240, 208 + p_shift))))
+    elif emerald:
+        wash.setColorAt(0.0, QColor(16, 185, 129, max(55, min(155, 86 + p_shift))))
+        wash.setColorAt(1.0, QColor(5, 130, 92, max(45, min(140, 68 + p_shift))))
+    elif danger:
+        wash.setColorAt(0.0, QColor(239, 68, 68, max(55, min(150, 82 + p_shift))))
+        wash.setColorAt(1.0, QColor(185, 28, 28, max(45, min(135, 66 + p_shift))))
+    elif inner:
+        if light:
+            wash.setColorAt(0.0, QColor(255, 255, 255, max(115, min(215, 154 + int(hp * 16)))))
+            wash.setColorAt(1.0, QColor(236, 243, 252, max(105, min(200, 136 + int(hp * 14)))))
+        else:
+            wash.setColorAt(0.0, QColor(8, 10, 15, max(48, min(116, 68 + (10 if is_pressed else int(hp * 8))))))
+            wash.setColorAt(1.0, QColor(5, 7, 11, max(58, min(128, 82 + (10 if is_pressed else int(hp * 8))))))
+    else:
+        if light:
+            if active:
+                wash.setColorAt(0.0, QColor(255, 247, 218, max(175, min(242, 212 + p_shift))))
+                wash.setColorAt(1.0, QColor(244, 216, 146, max(130, min(205, 162 + p_shift // 2))))
+            else:
+                wash.setColorAt(0.0, QColor(255, 255, 255, max(168, min(240, 200 + p_shift))))
+                wash.setColorAt(1.0, QColor(246, 250, 255, max(130, min(208, 158 + p_shift // 2))))
+        else:
+            # Ultra-clear translucent Obsidian-Gold Glass wash (ZERO milky blue fog -> backdrop shines right through!)
+            top_a = max(10, min(68, (48 if active else 20) + p_shift))
+            bot_a = max(12, min(74, (32 if active else 28) + p_shift // 3))
+            if active:
+                wash.setColorAt(0.0, QColor(245, 208, 107, top_a))
+                wash.setColorAt(1.0, QColor(186, 132, 24, bot_a))
+            else:
+                wash.setColorAt(0.0, QColor(255, 248, 232, top_a))
+                wash.setColorAt(1.0, QColor(10, 12, 18, bot_a))
+    painter.setBrush(wash)
+    painter.drawRect(r)
+
+    # 4. Calm cursor-following specular spotlight
+    if hp > 0.02 and mpos is not None:
+        sr = max(r.width(), r.height()) * 0.68
+        sg = QRadialGradient(mpos, sr)
+        if accent:
+            c0 = QColor(255, 255, 255, int(62 * hp))
+        elif emerald:
+            c0 = QColor(110, 231, 183, int(52 * hp))
+        elif danger:
+            c0 = QColor(252, 165, 165, int(52 * hp))
+        elif light:
+            c0 = QColor(232, 178, 68, int(44 * hp))
+        else:
+            c0 = QColor(245, 208, 107, int(48 * hp))
+        sg.setColorAt(0.0, c0)
+        sg.setColorAt(0.50, QColor(c0.red(), c0.green(), c0.blue(), int(c0.alpha() * 0.30)))
+        sg.setColorAt(1.0, QColor(0, 0, 0, 0))
+        painter.setBrush(sg)
+        painter.drawRect(r)
+
+    # 5. Subtle static top-left frosted specular sheen
+    sheen = QLinearGradient(r.topLeft(), QPointF(r.center().x(), r.bottom()))
+    sh_a = (84 if light else 56) if accent else ((68 if light else 22) if inner else ((115 if light else 38) + int(hp * 16)))
+    sheen.setColorAt(0.0, QColor(255, 255, 255, min(230, sh_a)))
+    sheen.setColorAt(0.42, QColor(255, 255, 255, 0))
+    painter.setBrush(sheen)
+    painter.drawRect(r)
+
+    painter.restore()
+
+    # 6. Crystal glass border rim (high definition in both modes)
+    rim = QLinearGradient(r.topLeft(), r.bottomRight())
+    if accent or active:
+        rim.setColorAt(0.0, QColor(255, 252, 238, 240))
+        rim.setColorAt(0.5, QColor(212, 156, 48, 185) if light else QColor(232, 198, 126, 148))
+        rim.setColorAt(1.0, QColor(255, 255, 255, 140 if light else 86))
+    elif emerald:
+        rim.setColorAt(0.0, QColor(167, 243, 208, 225))
+        rim.setColorAt(0.5, QColor(16, 185, 129, 155))
+        rim.setColorAt(1.0, QColor(255, 255, 255, 76))
+    elif danger:
+        rim.setColorAt(0.0, QColor(254, 202, 202, 225))
+        rim.setColorAt(0.5, QColor(239, 68, 68, 155))
+        rim.setColorAt(1.0, QColor(255, 255, 255, 76))
+    elif light:
+        rim.setColorAt(0.0, QColor(255, 255, 255, 250))
+        rim.setColorAt(0.5, QColor(148, 168, 198, int(92 + hp * 64)))
+        rim.setColorAt(1.0, QColor(120, 144, 178, int(88 + hp * 45)))
+    else:
+        rim.setColorAt(0.0, QColor(255, 255, 255, int((70 if inner else 112) + hp * 46)))
+        rim.setColorAt(0.5, QColor(245, 200, 84, int((24 if inner else 46) + hp * 72)))
+        rim.setColorAt(1.0, QColor(255, 234, 178, int((20 if inner else 34) + hp * 28)))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(QBrush(rim), 1.2 + hp * 0.25))
+    if circle:
+        painter.drawEllipse(r)
+    else:
+        painter.drawRoundedRect(r, radius, radius)
+
+    # 7. Mouse-tracking Fluent Reveal crystal border edge
+    if hp > 0.03 and mpos is not None:
+        er = max(r.width(), r.height()) * 0.56
+        eg = QRadialGradient(mpos, er)
+        rc = QColor(16, 185, 129) if emerald else (QColor(239, 68, 68) if danger else (QColor(208, 150, 42) if light else QColor(242, 218, 162)))
+        eg.setColorAt(0.0, QColor(rc.red(), rc.green(), rc.blue(), int(225 * hp)))
+        eg.setColorAt(0.45, QColor(rc.red(), rc.green(), rc.blue(), int(92 * hp)))
+        eg.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.setPen(QPen(QBrush(eg), 1.55))
+        if circle:
+            painter.drawEllipse(r)
+        else:
+            painter.drawRoundedRect(r, radius, radius)
+
+    painter.restore()
+
+
+# ==================== GLASS 3D BUBBLE, WAVE & BURST RENDERERS ====================
+def _draw_glass_bubble_sphere(painter, cx: float, cy: float, radius: float, tint_color, alpha_scale: float = 1.0, light: bool = False) -> None:
+    """Draws a crisp 3D translucent glass bubble matching the Neumorphic bubble look, adapted to frosted crystal."""
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QColor, QPen, QRadialGradient
+
+    if radius <= 0.8 or alpha_scale <= 0.01:
+        return
+    r = float(radius)
+    tc = QColor(tint_color) if not isinstance(tint_color, QColor) else QColor(tint_color)
+    a_mul = max(0.0, min(1.0, float(alpha_scale)))
+
+    # Soft drop shadow under bubble for 3D float depth
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(20, 35, 65, int((36 if light else 58) * a_mul)))
+    painter.drawEllipse(QPointF(cx + r * 0.14, cy + r * 0.18), r * 0.96, r * 0.96)
+
+    # Translucent crystal sphere gradient
+    bg = QRadialGradient(QPointF(cx - r * 0.28, cy - r * 0.28), r * 1.28)
+    bg.setColorAt(0.0, QColor(255, 255, 255, int((185 if light else 128) * a_mul)))
+    bg.setColorAt(0.46, QColor(tc.red(), tc.green(), tc.blue(), int((92 if light else 78) * a_mul)))
+    bg.setColorAt(1.0, QColor(tc.red(), tc.green(), tc.blue(), int((155 if light else 138) * a_mul)))
+    painter.setBrush(bg)
+    painter.setPen(QPen(QColor(255, 255, 255, int((210 if light else 145) * a_mul)), 1.1))
+    painter.drawEllipse(QPointF(cx, cy), r, r)
+
+    # Crisp glossy top-left specular highlight
+    if r >= 4.0:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, int((230 if light else 195) * a_mul)))
+        painter.drawEllipse(QRectF(cx - r * 0.50, cy - r * 0.54, r * 0.42, r * 0.26))
+        # Subtle lower caustic reflection
+        cb = QColor(tc); cb.setAlpha(int(160 * a_mul))
+        painter.setBrush(cb)
+        painter.drawEllipse(QRectF(cx + r * 0.20, cy + r * 0.26, r * 0.22, r * 0.15))
+
+
+def _ag_get_float(w, *names, default: float = 0.0) -> float:
+    for n in names:
+        v = getattr(w, n, None)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return float(v)
+    return float(default)
+
+
+def _ag_get_bool(w, *names) -> bool:
+    for n in names:
+        v = getattr(w, n, None)
+        if isinstance(v, bool) and v:
+            return True
+    return False
+
+
+def _ag_get_str(w, *names, fallback: str = "") -> str:
+    for n in names:
+        v = getattr(w, n, None)
+        if isinstance(v, str) and v.strip():
+            return v
+    if hasattr(w, "text") and callable(w.text):
+        try:
+            t = w.text()
+            if isinstance(t, str) and t.strip():
+                return t
+        except Exception:
+            pass
+    return fallback
+
+
+def _ag_draw_vector_icon(painter, icon_name: str, rect, color) -> None:
+    global _DRAW_ICON_SIG_CACHE
+    if not icon_name:
+        return
+    try:
+        from alan_dpi.ui.vector_icons import VectorIconPainter
+        if _DRAW_ICON_SIG_CACHE is None:
+            import inspect
+            _DRAW_ICON_SIG_CACHE = list(inspect.signature(VectorIconPainter.draw_icon).parameters.keys())
+        params = _DRAW_ICON_SIG_CACHE
+        if len(params) >= 4 and ("rect" in params[1].lower() or "box" in params[1].lower()):
+            VectorIconPainter.draw_icon(painter, rect, icon_name, color)
+        else:
+            VectorIconPainter.draw_icon(painter, icon_name, rect, color)
+    except Exception:
+        try:
+            from alan_dpi.ui.vector_icons import VectorIconPainter
+            VectorIconPainter.draw_icon(painter, icon_name, rect, color)
+        except Exception:
+            pass
+
+
+def _ag_draw_flag_or_globe(painter, country_code: str, rect, light: bool = False) -> None:
+    cc = str(country_code or "").strip().upper()
+    if cc and cc not in ("", "AUTO", "GL", "GLOBAL", "UNKNOWN", "---"):
+        try:
+            from alan_dpi.ui.vector_icons import FlagBadgePainter
+            if hasattr(FlagBadgePainter, "draw_flag"):
+                FlagBadgePainter.draw_flag(painter, cc, rect)
+                return
+        except Exception:
+            pass
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QColor, QPen
+    cx, cy = rect.center().x(), rect.center().y()
+    rad = min(rect.width(), rect.height()) * 0.42
+    painter.save()
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(QColor("#0284C7" if light else "#38BDF8"), 1.6))
+    painter.drawEllipse(QPointF(cx, cy), rad * 0.52, rad)
+    painter.drawLine(QPointF(cx - rad, cy), QPointF(cx + rad, cy))
+    painter.drawLine(QPointF(cx, cy - rad), QPointF(cx, cy + rad))
+    painter.setPen(QPen(QColor("#C68B20" if light else "#E8C678"), 2.0))
+    painter.drawEllipse(QPointF(cx, cy), rad, rad)
+    painter.restore()
+
+
+def _ag_extract_flag_palette(country_code: str) -> list:
+    from PySide6.QtGui import QColor
+    cc = str(country_code or "").strip().upper()
+    flag_map = {
+        "DE": ["#334155", "#EF4444", "#EAB308"],
+        "NL": ["#EF4444", "#F8FAFC", "#2563EB"],
+        "US": ["#EF4444", "#F8FAFC", "#3B82F6"],
+        "GB": ["#EF4444", "#F8FAFC", "#2563EB"],
+        "FR": ["#2563EB", "#F8FAFC", "#EF4444"],
+        "TR": ["#EF4444", "#F8FAFC", "#F59E0B"],
+        "FI": ["#F8FAFC", "#2563EB", "#38BDF8"],
+        "SE": ["#2563EB", "#FACC15", "#38BDF8"],
+        "CA": ["#EF4444", "#F8FAFC", "#F87171"],
+        "SG": ["#EF4444", "#F8FAFC", "#F59E0B"],
+        "JP": ["#F8FAFC", "#EF4444", "#F472B6"],
+        "IR": ["#10B981", "#F8FAFC", "#EF4444"],
+        "AE": ["#10B981", "#F8FAFC", "#EF4444"],
+        "CH": ["#EF4444", "#F8FAFC", "#FCA5A5"],
+    }
+    cols = flag_map.get(cc, ["#E2B866", "#38BDF8", "#10B981"])
+    return [QColor(c) for c in cols]
+
+
+def _paint_glass_action_pill(widget) -> None:
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QPainter
+
+    light = is_glass_light_mode(widget)
+    p = QPainter(widget)
+    try:
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        r = QRectF(widget.rect()).adjusted(2.0, 2.0, -2.0, -2.0)
+        var = _ag_get_str(widget, "_variant", "variant", "_style", "style_variant", fallback="ghost").lower()
+        is_gold = var in ("primary", "gold", "accent", "amber", "warning")
+        is_em = var in ("emerald", "success", "green", "teal")
+        is_red = var in ("danger", "crimson", "red", "error")
+        is_pr = bool(getattr(widget, "_ag_pressed", False) or (hasattr(widget, "isDown") and widget.isDown()))
+        is_en = widget.isEnabled()
+
+        render_frosted_surface(
+            widget, p, r, radius=min(14.0, r.height() / 2.0),
+            accent=is_gold, emerald=is_em, danger=is_red, pressed=is_pr,
+        )
+
+        txt = _ag_get_str(widget, "_label_text", "_label", "label_text", "_title", "_text", "text_label", fallback="")
+        ic = _ag_get_str(widget, "_icon_name", "icon_name", "_icon", fallback="")
+
+        if not is_en:
+            fg = QColor(120, 130, 145, 135)
+        elif is_gold:
+            fg = QColor("#0B0F17")
+        elif is_em:
+            fg = QColor("#065F46") if light else QColor("#A7F3D0")
+        elif is_red:
+            fg = QColor("#991B1B") if light else QColor("#FECACA")
+        else:
+            fg = QColor("#0F172A") if light else QColor("#F8FAFC")
+
+        f = QFont(widget.font()); f.setBold(True)
+        p.setFont(f); p.setPen(fg)
+
+        fm = p.fontMetrics()
+        tw = fm.horizontalAdvance(txt) if txt else 0
+        ic_sz = 14.0 if ic else 0.0
+        gap = 7.0 if (ic and txt) else 0.0
+        start_x = r.center().x() - ((tw + ic_sz + gap) / 2.0)
+
+        if ic:
+            rtl = widget.layoutDirection() == Qt.LayoutDirection.RightToLeft
+            ix = (start_x + tw + gap) if rtl else start_x
+            _ag_draw_vector_icon(p, ic, QRectF(ix, r.center().y() - ic_sz / 2.0, ic_sz, ic_sz), fg)
+            tx = start_x if rtl else (start_x + ic_sz + gap)
+            if txt:
+                p.drawText(QRectF(tx, r.top(), tw + 4.0, r.height()), Qt.AlignmentFlag.AlignCenter, txt)
+        elif txt:
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
+    finally:
+        p.end()
+
+
+def _paint_glass_vector_icon_btn(widget) -> None:
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QPainter
+
+    light = is_glass_light_mode(widget)
+    p = QPainter(widget)
+    try:
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        r = QRectF(widget.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        is_pr = bool(getattr(widget, "_ag_pressed", False) or (hasattr(widget, "isDown") and widget.isDown()))
+        is_act = bool(_ag_get_bool(widget, "_active", "active") or (widget.isCheckable() and widget.isChecked()))
+        render_frosted_surface(widget, p, r, radius=min(11.0, r.height() / 2.0), active=is_act, pressed=is_pr)
+
+        ic = _ag_get_str(widget, "_icon_name", "icon_name", "_icon", fallback="")
+        hp = float(getattr(widget, "_ag_hover_val", 0.0))
+        if light:
+            fg = QColor("#B45309") if (is_act or hp > 0.35) else QColor("#1E293B")
+        else:
+            fg = QColor("#E8C87D") if (is_act or hp > 0.35) else QColor("#E2E8F0")
+        if not widget.isEnabled():
+            fg = QColor(148, 163, 184, 120)
+        sz = max(12.0, min(r.width(), r.height()) * 0.50)
+        _ag_draw_vector_icon(p, ic, QRectF(r.center().x() - sz / 2.0, r.center().y() - sz / 2.0, sz, sz), fg)
+    finally:
+        p.end()
+
+
+def _resolve_nav_bilingual_label(widget) -> str:
+    """Bulletproof dynamic Persian/English tab label resolver for NavRailButton."""
+    from PySide6.QtWidgets import QLabel
+    fa = is_app_persian(widget)
+
+    # 1. Check live localized string attributes/text matching active language first
+    candidates = []
+    if hasattr(widget, "text") and callable(widget.text):
+        try:
+            t = str(widget.text() or "").strip()
+            if t:
+                candidates.append(t)
+        except Exception:
+            pass
+    for attr_k in ("_label", "_label_text", "_title", "title", "_caption", "_display_text", "_text", "_tab_label"):
+        v = getattr(widget, attr_k, None)
+        if isinstance(v, str) and v.strip():
+            candidates.append(v.strip())
+    for ch_l in widget.findChildren(QLabel):
+        tc = (ch_l.text() or "").strip()
+        if tc and not tc.isdigit():
+            candidates.append(tc)
+
+    if fa:
+        # In Persian mode, immediately accept any Persian candidate!
+        for c in candidates:
+            if any(ord(ch) > 127 for ch in c):
+                return c
+    else:
+        # In English mode, prefer clean English label (mapped nicely if lowercase key)
+        for c in candidates:
+            if all(ord(ch) < 128 for ch in c):
+                low = c.lower().strip()
+                if low in _NAV_BILINGUAL_MAP:
+                    return _NAV_BILINGUAL_MAP[low][1]
+                return c
+
+    # 2. Match via icon name / key / objectName / tooltip against full dynamic FA/EN dictionary
+    probes = [
+        _ag_get_str(widget, "_icon_name", "icon_name", "_icon", "_key", "key", "_route", fallback=""),
+        str(widget.objectName() or ""),
+        str(widget.toolTip() or ""),
+    ] + candidates
+    for raw_p in probes:
+        low = str(raw_p or "").strip().lower()
+        if not low:
+            continue
+        if low in _NAV_BILINGUAL_MAP:
+            return _NAV_BILINGUAL_MAP[low][0 if fa else 1]
+        for k, pair in _NAV_BILINGUAL_MAP.items():
+            if k in low:
+                return pair[0 if fa else 1]
+
+    # 3. Guaranteed positional fallback inside sidebar rail (0..5)
+    try:
+        par = widget.parentWidget()
+        if par is not None:
+            sibs = [w for w in par.findChildren(type(widget))]
+            if widget in sibs:
+                idx = sibs.index(widget)
+                if 0 <= idx < len(_NAV_INDEX_FALLBACK):
+                    return _NAV_INDEX_FALLBACK[idx][0 if fa else 1]
+    except Exception:
+        pass
+    return candidates[0] if candidates else ""
+
+
+def _paint_glass_nav_rail_btn(widget) -> None:
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QPainter
+
+    light = is_glass_light_mode(widget)
+    p = QPainter(widget)
+    try:
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        r = QRectF(widget.rect()).adjusted(3.0, 2.5, -3.0, -2.5)
+        is_act = bool(_ag_get_bool(widget, "_active", "active", "_selected") or (widget.isCheckable() and widget.isChecked()))
+        is_pr = bool(getattr(widget, "_ag_pressed", False) or (hasattr(widget, "isDown") and widget.isDown()))
+        hp = float(getattr(widget, "_ag_hover_val", 0.0))
+
+        render_frosted_surface(widget, p, r, radius=14.0, active=is_act, pressed=is_pr)
+
+        if is_act:
+            rtl = widget.layoutDirection() == Qt.LayoutDirection.RightToLeft
+            bar_x = (r.right() - 4.5) if rtl else (r.left() + 2.0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#C68B20" if light else "#E5C170"))
+            p.drawRoundedRect(QRectF(bar_x, r.top() + 12.0, 2.8, max(12.0, r.height() - 24.0)), 1.4, 1.4)
+
+        ic = _ag_get_str(widget, "_icon_name", "icon_name", "_icon", fallback="")
+        txt = _resolve_nav_bilingual_label(widget)
+
+        if light:
+            fg = QColor("#92400E") if is_act else (QColor("#0F172A") if hp > 0.35 else QColor("#334155"))
+        else:
+            fg = QColor("#F2D794") if is_act else (QColor("#FFFFFF") if hp > 0.35 else QColor("#DCE4F0"))
+
+        if ic:
+            _ag_draw_vector_icon(p, ic, QRectF(r.center().x() - 10.0, r.top() + 8.0, 20.0, 20.0), fg)
+
+        if txt:
+            f = QFont(widget.font())
+            f.setPointSize(8)
+            f.setBold(is_act or hp > 0.35)
+            p.setFont(f)
+            p.setPen(fg)
+            p.drawText(QRectF(r.left() + 2.0, r.top() + 31.0, r.width() - 4.0, max(18.0, r.height() - 34.0)), Qt.AlignmentFlag.AlignCenter, txt)
+
+        badge = 0
+        for bn in ("_badge_count", "badge_count", "_badge", "badge"):
+            bv = getattr(widget, bn, 0)
+            if isinstance(bv, int) and bv > 0:
+                badge = bv
+                break
+        if False and badge > 0:
+            br = QRectF(r.center().x() + 5.0, r.top() + 5.0, 20.0 if badge > 9 else 16.0, 15.0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#C68B20" if light else "#E5C170"))
+            p.drawRoundedRect(br, 7.5, 7.5)
+            bf = QFont(widget.font()); bf.setPointSize(7); bf.setBold(True)
+            p.setFont(bf)
+            p.setPen(QColor("#FFFFFF" if light else "#0B0F17"))
+            p.drawText(br, Qt.AlignmentFlag.AlignCenter, str(badge))
+    finally:
+        p.end()
+
+
+def _paint_glass_segment_tab_btn(widget) -> None:
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QPainter
+
+    light = is_glass_light_mode(widget)
+    p = QPainter(widget)
+    try:
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        r = QRectF(widget.rect()).adjusted(2.0, 2.0, -2.0, -2.0)
+        is_act = bool(_ag_get_bool(widget, "_active", "active", "_selected") or (widget.isCheckable() and widget.isChecked()))
+        is_pr = bool(getattr(widget, "_ag_pressed", False) or (hasattr(widget, "isDown") and widget.isDown()))
+        hp = float(getattr(widget, "_ag_hover_val", 0.0))
+
+        if is_act or hp > 0.04 or is_pr:
+            render_frosted_surface(widget, p, r, radius=11.0, active=is_act, pressed=is_pr)
+
+        if is_act:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#C68B20" if light else "#E5C170"))
+            p.drawRoundedRect(QRectF(r.center().x() - 16.0, r.bottom() - 3.2, 32.0, 2.2), 1.1, 1.1)
+
+        txt = _ag_get_str(widget, "_label", "_title", "_text", "text", fallback="")
+        f = QFont(widget.font()); f.setBold(is_act or hp > 0.35)
+        p.setFont(f)
+        if light:
+            p.setPen(QColor("#92400E") if is_act else (QColor("#0F172A") if hp > 0.3 else QColor("#334155")))
+        else:
+            p.setPen(QColor("#F2D794") if is_act else (QColor("#FFFFFF") if hp > 0.3 else QColor("#CBD5E1")))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
+    finally:
+        p.end()
+
+
+def _paint_glass_toggle_switch(widget) -> None:
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+
+    light = is_glass_light_mode(widget)
+    p = QPainter(widget)
+    try:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        tr = QRectF(widget.rect()).adjusted(2.0, 3.0, -2.0, -3.0)
+        rad = tr.height() / 2.0
+
+        pos = 1.0 if (hasattr(widget, "isChecked") and widget.isChecked()) else 0.0
+        if hasattr(widget, "get_knob_offset"):
+            try:
+                pos = max(0.0, min(1.0, float(widget.get_knob_offset())))
+            except Exception:
+                pass
+
+        render_frosted_surface(widget, p, tr, radius=rad, inner=True, active=(pos > 0.5))
+
+        if pos > 0.03:
+            p.setPen(Qt.PenStyle.NoPen)
+            fg = QColor("#D49B35" if light else "#E5C170")
+            fg.setAlpha(int(165 * pos))
+            p.setBrush(fg)
+            p.drawRoundedRect(tr.adjusted(1.5, 1.5, -1.5, -1.5), max(4.0, rad - 1.5), max(4.0, rad - 1.5))
+
+        ksz = max(12.0, tr.height() - 4.5)
+        travel = max(0.0, tr.width() - ksz - 5.0)
+        kx = tr.left() + 2.5 + pos * travel
+        ky = tr.center().y() - ksz / 2.0
+        kr = QRectF(kx, ky, ksz, ksz)
+        kg = QLinearGradient(kr.topLeft(), kr.bottomRight())
+        if pos > 0.5:
+            kg.setColorAt(0.0, QColor("#FFFBEB"))
+            kg.setColorAt(1.0, QColor("#FDE68A"))
+            p.setPen(QPen(QColor(255, 255, 255, 235), 1.0))
+        else:
+            kg.setColorAt(0.0, QColor(255, 255, 255, 245 if light else 195))
+            kg.setColorAt(1.0, QColor(218, 228, 242, 220 if light else 130))
+            p.setPen(QPen(QColor(148, 163, 184, 155) if light else QColor(255, 255, 255, 160), 1.0))
+        p.setBrush(kg)
+        p.drawEllipse(kr)
+    finally:
+        p.end()
+
+
+def _paint_glass_kinetic_connect(widget) -> None:
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QPainter
+
+    p = QPainter(widget)
+    try:
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        r = QRectF(widget.rect()).adjusted(2.5, 2.5, -2.5, -2.5)
+        phase = _ag_get_str(widget, "_phase", "phase", "_state", fallback="idle").lower()
+        is_conn = ("connected" in phase) or ("active" in phase)
+        is_pr = bool(getattr(widget, "_ag_pressed", False) or (hasattr(widget, "isDown") and widget.isDown()))
+
+        render_frosted_surface(
+            widget, p, r, radius=r.height() / 2.0,
+            accent=(not is_conn), emerald=is_conn, active=True, pressed=is_pr,
+        )
+
+        txt = _ag_get_str(widget, "_caption", "_label", "caption", fallback=("اتصال هوشمند" if is_app_persian(widget) else "Smart Connect"))
+        fg = QColor("#ECFDF5") if is_conn else QColor("#0B0F17")
+        f = QFont(widget.font()); f.setBold(True)
+        p.setFont(f); p.setPen(fg)
+
+        fm = p.fontMetrics(); tw = fm.horizontalAdvance(txt)
+        ic_sz = 16.0; gap = 8.0
+        sx = r.center().x() - (tw + ic_sz + gap) / 2.0
+        rtl = widget.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        ix = (sx + tw + gap) if rtl else sx
+        tx = sx if rtl else (sx + ic_sz + gap)
+        _ag_draw_vector_icon(p, "power", QRectF(ix, r.center().y() - ic_sz / 2.0, ic_sz, ic_sz), fg)
+        p.drawText(QRectF(tx, r.top(), tw + 4.0, r.height()), Qt.AlignmentFlag.AlignCenter, txt)
+    finally:
+        p.end()
+
+
+def _paint_glass_chronometer(widget) -> None:
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QPainter
+
+    light = is_glass_light_mode(widget)
+    p = QPainter(widget)
+    try:
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        r = QRectF(widget.rect()).adjusted(2.0, 2.0, -2.0, -2.0)
+        is_live = _ag_get_bool(widget, "_active", "_running", "_is_connected", "is_connected")
+        render_frosted_surface(widget, p, r, radius=min(14.0, r.height() / 2.0), inner=True, active=is_live)
+
+        txt = _ag_get_str(widget, "_time_text", "_uptime_text", "_text", fallback="00:00:00")
+        if not txt or ":" not in txt:
+            secs = int(getattr(widget, "_seconds", 0) or getattr(widget, "_elapsed_sec", 0) or 0)
+            txt = f"{secs // 3600:02d}:{(secs % 3600) // 60:02d}:{secs % 60:02d}"
+
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#10B981") if is_live else QColor("#64748B" if light else "#94A3B8"))
+        p.drawEllipse(QRectF(r.left() + 12.0, r.center().y() - 3.5, 7.0, 7.0))
+
+        f = QFont("JetBrains Mono", 10); f.setBold(True)
+        p.setFont(f); p.setPen(QColor("#0F172A" if light else "#F8FAFC"))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
+    finally:
+        p.end()
+
+
+
+
+def _paint_glass_flag_orbital_hud(widget) -> None:
+    import math
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QPainter
+
+    light = is_glass_light_mode(widget)
+    p = QPainter(widget)
+    try:
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        r = QRectF(widget.rect()).adjusted(2.0, 2.0, -2.0, -2.0)
+        render_frosted_surface(widget, p, r, radius=16.0, inner=False)
+
+        cc = _ag_get_str(widget, "_country_code", "country_code", "_flag_code", "_exit_cc", fallback="")
+        title_top = _ag_get_str(widget, "_title", "_header_text", fallback=("نقطه خروجی تونل" if is_app_persian(widget) else "Tunnel Exit"))
+        node_lbl = _ag_get_str(widget, "_country_name", "_location_text", "_exit_label", "_exit_ip", fallback="---")
+        status_txt = _ag_get_str(widget, "_status_text", "_badge_text", "_state_text", "_phase", fallback="STANDBY").upper()
+        proto_txt = _ag_get_str(widget, "_protocol", "_proto", "protocol", fallback="---")
+        vec_txt = _ag_get_str(widget, "_vector_id", "_vector", "vector_id", fallback="---")
+        ping_v = getattr(widget, "_ping_ms", None) or getattr(widget, "ping_ms", 0)
+        ping_txt = _ag_get_str(widget, "_ping_text", "_extra_tag", fallback=(f"{int(ping_v)} ms" if isinstance(ping_v, (int, float)) and ping_v > 0 else "---"))
+        is_conn = ("CONN" in status_txt) or ("ACTIVE" in status_txt) or ("SECURED" in status_txt) or _ag_get_bool(widget, "_is_connected", "is_connected")
+
+        fg_main = QColor("#0F172A" if light else "#F8FAFC")
+        fg_sub = QColor("#475569" if light else "#94A3B8")
+        fg_gold = QColor("#B45309" if light else "#E8C678")
+        fg_st = QColor("#059669" if light else "#34D399") if is_conn else fg_gold
+
+        emblem_r = QRectF(r.right() - 62.0, r.top() + 12.0, 50.0, 38.0)
+        render_frosted_surface(widget, p, emblem_r, radius=10.0, inner=True)
+        _ag_draw_flag_or_globe(p, cc, emblem_r.adjusted(6, 4, -6, -4), light=light)
+
+        txt_r = QRectF(r.left() + 12.0, r.top() + 10.0, max(40.0, emblem_r.left() - r.left() - 20.0), 46.0)
+        f_sm = QFont(widget.font()); f_sm.setPointSize(8); f_sm.setBold(False)
+        p.setFont(f_sm); p.setPen(fg_sub)
+        p.drawText(QRectF(txt_r.left(), txt_r.top(), txt_r.width(), 15.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, title_top)
+
+        f_md = QFont(widget.font()); f_md.setPointSize(9); f_md.setBold(True)
+        p.setFont(f_md); p.setPen(fg_main)
+        p.drawText(QRectF(txt_r.left(), txt_r.top() + 15.0, txt_r.width(), 16.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, node_lbl)
+
+        f_st = QFont("JetBrains Mono", 8); f_st.setBold(True)
+        p.setFont(f_st); p.setPen(fg_st)
+        p.drawText(QRectF(txt_r.left(), txt_r.top() + 31.0, txt_r.width(), 14.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, status_txt)
+
+        sp_lbl_y = r.top() + 60.0
+        p.setFont(f_sm); p.setPen(fg_sub)
+        p.drawText(QRectF(r.left() + 12.0, sp_lbl_y, r.width() - 24.0, 14.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "طیف زنده سیگنال تونل" if is_app_persian(widget) else "Live Signal Spectrum")
+
+        well_r = QRectF(r.left() + 12.0, sp_lbl_y + 16.0, r.width() - 24.0, max(28.0, r.height() - 124.0))
+        render_frosted_surface(widget, p, well_r, radius=10.0, inner=True)
+
+        bars = None
+        for ba in ("_bars", "_spectrum", "_levels", "bars", "_eq_bars"):
+            cand = getattr(widget, ba, None)
+            if isinstance(cand, (list, tuple)) and len(cand) >= 4:
+                bars = cand
+                break
+        n_bars = len(bars) if bars else 18
+        pad_x = 8.0
+        bw_tot = max(10.0, well_r.width() - pad_x * 2.0)
+        step = bw_tot / max(1, n_bars)
+        bar_w = max(3.0, step * 0.62)
+        phase = _ag_get_float(widget, "_anim_phase", "_wave_phase", "_tick", "_pulse_phase", default=0.0)
+        for i in range(n_bars):
+            lvl = float(bars[i]) if bars else (0.28 + 0.14 * abs(math.sin(phase + i * 0.35)))
+            lvl = max(0.12, min(1.0, lvl))
+            bh = max(5.0, (well_r.height() - 10.0) * lvl)
+            bx = well_r.left() + pad_x + i * step
+            by = well_r.bottom() - 5.0 - bh
+            ratio = i / max(1, n_bars - 1)
+            col = QColor(
+                int(212 * (1 - ratio) + 16 * ratio),
+                int(164 * (1 - ratio) + 185 * ratio),
+                int(58 * (1 - ratio) + 129 * ratio),
+                220 if is_conn else 178,
+            )
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(col)
+            p.drawRoundedRect(QRectF(bx, by, bar_w, bh), 2.5, 2.5)
+
+        pill_y = r.bottom() - 36.0; pill_h = 25.0; gap = 8.0
+        pw = (r.width() - 24.0 - gap * 2.0) / 3.0
+        f_p = QFont("JetBrains Mono", 8); f_p.setBold(True)
+        p.setFont(f_p)
+        for idx, (ptxt, pcol) in enumerate(((proto_txt, fg_gold), (vec_txt, fg_gold), (ping_txt, fg_main))):
+            pr = QRectF(r.left() + 12.0 + idx * (pw + gap), pill_y, pw, pill_h)
+            render_frosted_surface(widget, p, pr, radius=9.0, inner=True)
+            p.setPen(pcol)
+            p.drawText(pr, Qt.AlignmentFlag.AlignCenter, ptxt)
+    finally:
+        p.end()
+
+
+
+
+def _paint_glass_sparkline(widget) -> None:
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+
+    light = is_glass_light_mode(widget)
+    p = QPainter(widget)
+    try:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(widget.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+        render_frosted_surface(widget, p, r, radius=9.0, inner=True)
+
+        pts = None
+        for pa in ("_samples", "_values", "_points", "samples", "values", "_history"):
+            cand = getattr(widget, pa, None)
+            if isinstance(cand, (list, tuple)) and len(cand) >= 2:
+                pts = [float(x) for x in cand]
+                break
+        if pts and max(pts) > 0:
+            mx = max(pts) * 1.15
+            path = QPainterPath(); fill = QPainterPath()
+            n = len(pts)
+            for i, v in enumerate(pts):
+                x = r.left() + 4.0 + (i / max(1, n - 1)) * (r.width() - 8.0)
+                y = r.bottom() - 4.0 - (v / mx) * (r.height() - 8.0)
+                if i == 0:
+                    path.moveTo(x, y); fill.moveTo(x, r.bottom() - 3.0); fill.lineTo(x, y)
+                else:
+                    path.lineTo(x, y); fill.lineTo(x, y)
+            fill.lineTo(r.right() - 4.0, r.bottom() - 3.0); fill.closeSubpath()
+            col = QColor(getattr(widget, "_color", "#C68B20" if light else "#E5C170"))
+            g = QLinearGradient(r.topLeft(), r.bottomLeft())
+            c0 = QColor(col); c0.setAlpha(75); c1 = QColor(col); c1.setAlpha(5)
+            g.setColorAt(0.0, c0); g.setColorAt(1.0, c1)
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawPath(fill)
+            p.setBrush(Qt.BrushStyle.NoBrush); p.setPen(QPen(col, 1.8)); p.drawPath(path)
+    finally:
+        p.end()
+
+
+class StyledCheckBox(QCheckBox):
+    """Custom RTL-safe vector checkbox synchronized across Dark/Light Neumorphism AND Dark/Light Glassmorphism."""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self._hovered = False
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(26)
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True; _trigger_glass_enter(self, event); self.update(); super().enterEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        _trigger_glass_move(self, event); super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False; _trigger_glass_leave(self); self.update(); super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        _trigger_glass_press(self, True, event); super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        _trigger_glass_press(self, False, event); super().mouseReleaseEvent(event)
+
+    def sizeHint(self):
+        from PySide6.QtCore import QSize
+        fm = self.fontMetrics()
+        tw = fm.horizontalAdvance(self.text()) if self.text() else 0
+        return QSize(max(28, tw + 36), max(26, fm.height() + 10))
+
+    def paintEvent(self, event) -> None:
+        from PySide6.QtCore import QRectF, Qt
+        from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+
+        light = is_glass_light_mode(self)
+        p = QPainter(self)
+        try:
+            p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+            rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+            w, h = self.width(), self.height()
+            box_sz = 18.0; by = (h - box_sz) / 2.0; bx = (w - box_sz - 2.0) if rtl else 2.0
+            br = QRectF(bx, by, box_sz, box_sz)
+            checked = self.isChecked()
+
+            if UI_VISUAL_STYLE == "glassmorphism":
+                render_frosted_surface(self, p, br, radius=6.0, inner=not checked, accent=checked, active=checked)
+            else:
+                if checked:
+                    grad = QLinearGradient(br.topLeft(), br.bottomRight())
+                    grad.setColorAt(0.0, QColor("#F5D06B")); grad.setColorAt(1.0, QColor("#C69320"))
+                    p.setBrush(grad); p.setPen(QPen(QColor("#D97706" if light else "#FDE68A"), 1.0))
+                elif light:
+                    p.setBrush(QColor("#DCE5F2" if self._hovered else "#E8EEF6"))
+                    p.setPen(QPen(QColor("#D97706" if self._hovered else "#B8C4D6"), 1.25))
+                else:
+                    p.setBrush(QColor("#161D2C" if self._hovered else "#0E131D"))
+                    p.setPen(QPen(QColor("#F5D06B" if self._hovered else "#2C384F"), 1.2))
+                p.drawRoundedRect(br, 5.5, 5.5)
+
+            if checked:
+                tick = QPainterPath()
+                tick.moveTo(bx + 4.3, by + 9.4); tick.lineTo(bx + 7.6, by + 12.8); tick.lineTo(bx + 13.7, by + 5.7)
+                p.setPen(QPen(QColor("#0B0F17"), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                p.setBrush(Qt.BrushStyle.NoBrush); p.drawPath(tick)
+
+            txt = self.text()
+            if txt:
+                if rtl:
+                    tr = QRectF(0.0, 0.0, max(0.0, bx - 8.0), float(h))
+                    al = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                else:
+                    tr = QRectF(bx + box_sz + 8.0, 0.0, max(0.0, w - (bx + box_sz + 8.0)), float(h))
+                    al = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+                if light:
+                    p.setPen(QColor("#0F172A" if (self._hovered or checked) else "#334155"))
+                else:
+                    p.setPen(QColor("#F8FAFC" if (self._hovered or checked) else "#CBD5E1"))
+                p.drawText(tr, int(al), txt)
+        finally:
+            p.end()
+
+def _paint_glass_hero_backdrop(widget) -> None:
+    """
+    Extra-transparent Crystal Frosted Hero Connection Box (v1.8.0):
+      - Uses ultra-clear translucent glass wash so the ambient backdrop shines vividly through!
+      - Full cursor-tracked hover glow + dot-matrix + 3 fluid sine waves + 3D Glass Bubbles + Click-Pop ripples.
+    """
+    import math, time
+    from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+    from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+
+    _install_deep_hover_relay(widget)
+    light = is_glass_light_mode(widget)
+    hp = float(getattr(widget, "_ag_hover_val", 0.0))
+    mpos = getattr(widget, "_ag_mouse_pt", None)
+    win = widget.window()
+
+    p = QPainter(widget)
+    try:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(widget.rect()).adjusted(2.0, 2.0, -2.0, -2.0)
+
+        # 1. Extra-Clear Frosted Hero Surface (much more transparent so backdrop shines vividly!)
+        clip = QPainterPath()
+        clip.addRoundedRect(r, 20.0, 20.0)
+        p.save()
+        p.setClipPath(clip)
+
+        # Blend light frosted slice + subtle raw backdrop clarity for crystal-clear hero glass!
+        if hasattr(win, "_alan_glass_frosted") and not win._alan_glass_frosted.isNull():
+            org = widget.mapTo(win, QPoint(0, 0))
+            ref = hp * 2.2
+            src_r = QRectF(
+                org.x() + r.left() + ref,
+                org.y() + r.top() + ref,
+                max(1.0, r.width() - ref * 2.0),
+                max(1.0, r.height() - ref * 2.0),
+            )
+            p.setOpacity(0.76)
+            p.drawPixmap(r, win._alan_glass_frosted, src_r)
+            p.setOpacity(1.0)
+
+        # Ultra-light translucent glass film (high transparency!)
+        wash = QLinearGradient(r.topLeft(), r.bottomRight())
+        if light:
+            wash.setColorAt(0.0, QColor(255, 255, 255, int(112 + hp * 24)))
+            wash.setColorAt(1.0, QColor(246, 250, 255, int(74 + hp * 18)))
+        else:
+            wash.setColorAt(0.0, QColor(255, 248, 232, int(11 + hp * 16)))
+            wash.setColorAt(1.0, QColor(8, 10, 16, int(18 + hp * 8)))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(wash)
+        p.drawRect(r)
+
+        if hp > 0.02 and mpos is not None:
+            sr = max(r.width(), r.height()) * 0.60
+            sg = QRadialGradient(mpos, sr)
+            c0 = QColor(232, 178, 68, int(36 * hp)) if light else QColor(245, 208, 107, int(34 * hp))
+            sg.setColorAt(0.0, c0); sg.setColorAt(1.0, QColor(0, 0, 0, 0))
+            p.setBrush(sg)
+            p.drawRect(r)
+
+        # Top-left crystal sheen
+        sheen = QLinearGradient(r.topLeft(), QPointF(r.center().x(), r.bottom()))
+        sheen.setColorAt(0.0, QColor(255, 255, 255, int((72 if light else 18) + hp * 12)))
+        sheen.setColorAt(0.38, QColor(255, 255, 255, 0))
+        p.setBrush(sheen)
+        p.drawRect(r)
+
+        # 2. Subtle architectural dot-matrix grid
+        dot_c = QColor(51, 65, 85, 18) if light else QColor(255, 255, 255, 15)
+        p.setBrush(dot_c)
+        step_d = 26.0
+        y_d = r.top() + 18.0
+        while y_d < r.bottom() - 10.0:
+            x_d = r.left() + 18.0
+            while x_d < r.right() - 10.0:
+                p.drawEllipse(QPointF(x_d, y_d), 1.05, 1.05)
+                x_d += step_d
+            y_d += step_d
+
+        # 3. Three continuous fluid sine waves (continuous monotonic time -> ZERO snap-back!)
+        w_t = time.monotonic() * 0.85
+        wave_specs = (
+            (0.68, 18.0, 0.0085, 1.0, QColor("#10B981"), 32 if light else 34),
+            (0.76, 14.0, 0.0110, -1.3, QColor("#38BDF8") if light else QColor("#D97706"), 34 if light else 34),
+            (0.84, 11.0, 0.0072, 0.75, QColor("#D49B35") if light else QColor("#F5B82E"), 30 if light else 42),
+        )
+        steps_x = max(28, int(r.width() // 16))
+        for base_ratio, amp, freq, spd, wcol, fill_a in wave_specs:
+            base_y = r.top() + r.height() * base_ratio
+            stroke_path = QPainterPath()
+            fill_path = QPainterPath()
+            for i in range(steps_x + 1):
+                u = i / float(steps_x)
+                px = r.left() + u * r.width()
+                py = base_y + math.sin(px * freq + w_t * spd) * amp + math.cos(px * freq * 0.55 - w_t * spd * 0.7) * (amp * 0.45)
+                if i == 0:
+                    stroke_path.moveTo(px, py); fill_path.moveTo(px, r.bottom()); fill_path.lineTo(px, py)
+                else:
+                    stroke_path.lineTo(px, py); fill_path.lineTo(px, py)
+            fill_path.lineTo(r.right(), r.bottom()); fill_path.closeSubpath()
+
+            wg = QLinearGradient(QPointF(r.left(), base_y - amp), QPointF(r.left(), r.bottom()))
+            c_top = QColor(wcol); c_top.setAlpha(fill_a)
+            c_bot = QColor(wcol); c_bot.setAlpha(4)
+            wg.setColorAt(0.0, c_top); wg.setColorAt(1.0, c_bot)
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(wg); p.drawPath(fill_path)
+            c_line = QColor(wcol); c_line.setAlpha(min(220, fill_a * 3))
+            p.setBrush(Qt.BrushStyle.NoBrush); p.setPen(QPen(c_line, 1.3)); p.drawPath(stroke_path)
+
+        # 4. Live floating 3D Glass Bubbles & Pop Shockwaves
+        palette_cols = [QColor("#38BDF8"), QColor("#10B981"), QColor("#E2B866"), QColor("#60A5FA")] if light else [QColor("#F5B82E"), QColor("#10B981"), QColor("#FBBF24"), QColor("#D97706")]
+        rendered_any = False
+        for k_attr, val_list in list(vars(widget).items()):
+            if not isinstance(val_list, list) or not val_list:
+                continue
+            kl = k_attr.lower()
+            sample = val_list[0]
+            if any(tok in kl for tok in ("ripple", "pop", "burst", "shock", "splash", "shard", "droplet", "spark")):
+                for idx, rp in enumerate(val_list):
+                    if isinstance(rp, dict):
+                        rx = float(rp.get("x", 0.0)); ry = float(rp.get("y", 0.0))
+                        rr = float(rp.get("r", rp.get("radius", rp.get("size", 10.0))))
+                        ra = float(rp.get("alpha", rp.get("life", rp.get("opacity", 0.75))))
+                        rc = QColor(rp.get("color", palette_cols[idx % len(palette_cols)]))
+                    else:
+                        rx = _ag_get_float(rp, "x", default=-999.0); ry = _ag_get_float(rp, "y", default=-999.0)
+                        if rx < -900: continue
+                        rr = _ag_get_float(rp, "r", "radius", "size", default=10.0)
+                        ra = _ag_get_float(rp, "alpha", "life", "opacity", default=0.75)
+                        rc = QColor(getattr(rp, "color", palette_cols[idx % len(palette_cols)]))
+                    if ra > 1.5: ra /= 255.0
+                    if ra <= 0.01 or rr <= 0.5: continue
+                    if 0.0 <= rx <= 1.05 and 0.0 <= ry <= 1.05 and r.width() > 50:
+                        rx = r.left() + rx * r.width(); ry = r.top() + ry * r.height()
+                    if "drop" in kl or "shard" in kl or "spark" in kl or "burst" in kl or rr <= 6.5:
+                        _draw_glass_bubble_sphere(p, rx, ry, max(2.2, rr), rc, alpha_scale=ra, light=light)
+                    else:
+                        rc.setAlpha(int(min(255, max(0, ra * 215))))
+                        p.setBrush(Qt.BrushStyle.NoBrush); p.setPen(QPen(rc, 2.0)); p.drawEllipse(QPointF(rx, ry), rr, rr)
+                        p.setPen(QPen(QColor(255, 255, 255, int(min(255, max(0, ra * 165)))), 1.0)); p.drawEllipse(QPointF(rx, ry), rr * 0.76, rr * 0.76)
+                continue
+            has_xy = (isinstance(sample, dict) and "x" in sample and "y" in sample) or (hasattr(sample, "x") and hasattr(sample, "y"))
+            if has_xy:
+                for idx, b in enumerate(val_list):
+                    if isinstance(b, dict):
+                        if b.get("popped", False): continue
+                        bx = float(b.get("x", 0.0)); by = float(b.get("y", 0.0))
+                        br = float(b.get("r", b.get("radius", b.get("size", 14.0))))
+                        b_col = b.get("color", palette_cols[idx % len(palette_cols)])
+                        b_alpha = float(b.get("alpha", b.get("opacity", 0.90)))
+                    else:
+                        if getattr(b, "popped", False): continue
+                        bx = _ag_get_float(b, "x", default=-999.0); by = _ag_get_float(b, "y", default=-999.0)
+                        if bx < -900: continue
+                        br = _ag_get_float(b, "r", "radius", "size", default=14.0)
+                        b_col = getattr(b, "color", palette_cols[idx % len(palette_cols)])
+                        b_alpha = _ag_get_float(b, "alpha", "opacity", default=0.90)
+                    if b_alpha > 1.5: b_alpha /= 255.0
+                    if 0.0 <= bx <= 1.05 and 0.0 <= by <= 1.05 and r.width() > 50:
+                        bx = r.left() + bx * r.width(); by = r.top() + by * r.height()
+                    _draw_glass_bubble_sphere(p, bx, by, br, b_col, alpha_scale=b_alpha, light=light)
+                    rendered_any = True
+
+        if not rendered_any:
+            for idx, (ux, uy, rad_f, c_hex) in enumerate((
+                (0.08, 0.25, 16.0, "#38BDF8" if light else "#F5B82E"),
+                (0.45, 0.18, 13.0, "#10B981"),
+                (0.56, 0.54, 15.0, "#38BDF8" if light else "#D97706"),
+                (0.73, 0.38, 12.0, "#10B981" if light else "#FBBF24"),
+            )):
+                bx = r.left() + r.width() * ux + math.sin(w_t * 0.7 + idx) * 8.0
+                by = r.top() + r.height() * uy + math.cos(w_t * 0.9 + idx * 1.4) * 6.0
+                _draw_glass_bubble_sphere(p, bx, by, rad_f, c_hex, alpha_scale=0.82, light=light)
+        p.restore()
+
+        # Crisp crystal border rim + hover reveal edge
+        rim = QLinearGradient(r.topLeft(), r.bottomRight())
+        if light:
+            rim.setColorAt(0.0, QColor(255, 255, 255, 245))
+            rim.setColorAt(0.5, QColor(148, 168, 198, int(92 + hp * 64)))
+            rim.setColorAt(1.0, QColor(120, 144, 178, int(88 + hp * 45)))
+        else:
+            rim.setColorAt(0.0, QColor(255, 255, 255, int(96 + hp * 48)))
+            rim.setColorAt(0.5, QColor(245, 200, 84, int(38 + hp * 72)))
+            rim.setColorAt(1.0, QColor(255, 234, 178, int(30 + hp * 28)))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QBrush(rim), 1.2 + hp * 0.25))
+        p.drawRoundedRect(r, 20.0, 20.0)
+
+        if hp > 0.03 and mpos is not None:
+            er = max(r.width(), r.height()) * 0.52
+            eg = QRadialGradient(mpos, er)
+            rc = QColor(208, 150, 42) if light else QColor(245, 212, 130)
+            eg.setColorAt(0.0, QColor(rc.red(), rc.green(), rc.blue(), int(210 * hp)))
+            eg.setColorAt(0.45, QColor(rc.red(), rc.green(), rc.blue(), int(85 * hp)))
+            eg.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.setPen(QPen(QBrush(eg), 1.5))
+            p.drawRoundedRect(r, 20.0, 20.0)
+    finally:
+        p.end()
+
+def _paint_glass_radar_orb(widget) -> None:
+    """
+    Pure Frosted Crystal Connection Orb using AnimatedRadarCore's EXACT NATIVE live DL/UL bubbles:
+      - ZERO homemade fake bubbles!
+      - Keeps smooth continuous orbital arc rotation (no snap-back).
+      - Draws AnimatedRadarCore's exact native live DL/UL bubbles (exact native speed, flag colors,
+        coordinates, sizes, and DL/UL settling behavior computed by AnimatedRadarCore._tick!).
+    """
+    import math, time
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
+
+    light = is_glass_light_mode(widget)
+    p = QPainter(widget)
+    try:
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        w, h = widget.width(), widget.height()
+        cx, cy = w / 2.0, h / 2.0
+        outer_r = min(w, h) * 0.455
+
+        phase_s = _ag_get_str(widget, "_phase", "phase", "_state", fallback="idle").lower()
+        is_conn = ("connected" in phase_s) or ("active" in phase_s) or _ag_get_bool(widget, "_is_connected", "is_connected")
+        is_ing = ("connect" in phase_s) and not is_conn
+        cc = _ag_get_str(widget, "_country_code", "country_code", "_exit_cc", "_flag_code", fallback="")
+
+        # Smooth continuous dt-based arc rotation (ZERO wrap-back jump!)
+        now = time.monotonic()
+        dt = max(0.0, min(0.08, now - float(getattr(widget, "_orb_arc_last_t", now))))
+        widget._orb_arc_last_t = now
+        spd_mul = 2.6 if is_ing else (1.55 if is_conn else 0.72)
+        a1_deg = (float(getattr(widget, "_orb_arc1_deg", 25.0)) + dt * 42.0 * spd_mul) % 360.0
+        a2_deg = (float(getattr(widget, "_orb_arc2_deg", 175.0)) - dt * 34.0 * spd_mul) % 360.0
+        widget._orb_arc1_deg = a1_deg
+        widget._orb_arc2_deg = a2_deg
+
+        # 1. Outer frosted glass ring + recessed crystal dial track
+        outer_rect = QRectF(cx - outer_r, cy - outer_r, outer_r * 2.0, outer_r * 2.0)
+        render_frosted_surface(widget, p, outer_rect, inner=False, emerald=is_conn, active=(is_conn or is_ing), circle=True)
+        track_r = outer_r * 0.88
+        render_frosted_surface(widget, p, QRectF(cx - track_r, cy - track_r, track_r * 2.0, track_r * 2.0), inner=True, circle=True)
+
+        # 2. 40 crisp precision ticks
+        n_ticks = 40
+        for i in range(n_ticks):
+            a = (i / float(n_ticks)) * 2.0 * math.pi - math.pi / 2.0
+            r_in = outer_r * 0.67
+            r_out = outer_r * 0.80
+            if is_conn:
+                tc = QColor("#10B981" if i % 3 == 0 else ("#38BDF8" if i % 3 == 1 else "#E2B866"))
+                tc.setAlpha(215)
+            elif i in range(19, 28):
+                tc = QColor("#10B981" if i % 3 == 0 else ("#0284C7" if light else "#38BDF8") if i % 3 == 1 else ("#C68B20" if light else "#E5C170"))
+                tc.setAlpha(210)
+            else:
+                tc = QColor(100, 116, 139, 105) if light else QColor(203, 213, 225, 68)
+            p.setPen(QPen(tc, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(cx + math.cos(a) * r_in, cy + math.sin(a) * r_in), QPointF(cx + math.cos(a) * r_out, cy + math.sin(a) * r_out))
+
+        # 3. Seamless Continuous Orbital Arcs
+        arc_r = outer_r * 0.59
+        arc_rect = QRectF(cx - arc_r, cy - arc_r, arc_r * 2.0, arc_r * 2.0)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        cyan_c = QColor("#0284C7" if light else "#38BDF8")
+        gold_c = QColor("#10B981" if is_conn else ("#C68B20" if light else "#E5C170"))
+        p.setPen(QPen(cyan_c, 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(arc_rect, int(a1_deg * 16), 95 * 16)
+        p.setPen(QPen(gold_c, 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(arc_rect, int(a2_deg * 16), 115 * 16)
+
+        # 4. EXACT NATIVE LIVE DL/UL BUBBLES from AnimatedRadarCore (NO fake invented bubbles!)
+        called_native_helper = False
+        for m_name in (
+            "_draw_traffic_bubbles", "_draw_bubbles", "_paint_bubbles", "_draw_flow_bubbles",
+            "_draw_particles", "_draw_fluid_bubbles", "_draw_orb_bubbles", "_draw_liquid_bubbles",
+        ):
+            fn = getattr(widget, m_name, None)
+            if callable(fn):
+                try:
+                    import inspect
+                    n_p = len(inspect.signature(fn).parameters)
+                    if n_p == 1:
+                        fn(p)
+                    elif n_p == 3:
+                        fn(p, cx, cy)
+                    elif n_p == 4:
+                        fn(p, cx, cy, outer_r)
+                    called_native_helper = True
+                    break
+                except Exception:
+                    pass
+
+        if not called_native_helper:
+            # Render AnimatedRadarCore's REAL native bubble/particle objects directly at their exact live state!
+            flag_cols = _ag_extract_flag_palette(cc)
+            for k_attr, val_list in list(vars(widget).items()):
+                if k_attr.startswith("_glass_") or not isinstance(val_list, list) or not val_list:
+                    continue
+                kl = k_attr.lower()
+                if not any(tok in kl for tok in ("bub", "part", "drop", "bead", "flow", "packet", "orbit", "fluid", "liquid", "dl", "ul")):
+                    continue
+                for idx, item in enumerate(val_list):
+                    # Extract exact native position (polar OR cartesian), radius, color, alpha
+                    px = py = None
+                    rad_b = 4.0
+                    col_b = flag_cols[idx % len(flag_cols)]
+                    al_b = 0.88
+                    if isinstance(item, dict):
+                        if item.get("alive") is False or item.get("visible") is False or item.get("active") is False:
+                            continue
+                        if "x" in item and "y" in item:
+                            px = float(item["x"]); py = float(item["y"])
+                        elif any(k in item for k in ("angle", "theta", "ang", "a")):
+                            ang_v = float(item.get("angle", item.get("theta", item.get("ang", item.get("a", 0.0)))))
+                            rad_o = float(item.get("orbit_r", item.get("dist", item.get("radius_orbit", item.get("ring_r", item.get("track_r", outer_r * 0.74))))))
+                            if 0.0 < rad_o <= 1.5:
+                                rad_o = outer_r * rad_o
+                            # Handle degrees vs radians automatically
+                            ang_rad = math.radians(ang_v) if abs(ang_v) > 6.5 else ang_v
+                            px = cx + math.cos(ang_rad) * rad_o
+                            py = cy + math.sin(ang_rad) * rad_o
+                        rad_b = float(item.get("r", item.get("size", item.get("radius", 4.0))))
+                        col_b = item.get("color", item.get("col", col_b))
+                        al_b = float(item.get("alpha", item.get("opacity", item.get("life", 0.88))))
+                    else:
+                        if getattr(item, "alive", True) is False or getattr(item, "visible", True) is False:
+                            continue
+                        ix = _ag_get_float(item, "x", default=-9999.0)
+                        iy = _ag_get_float(item, "y", default=-9999.0)
+                        if ix > -9000 and iy > -9000:
+                            px, py = ix, iy
+                        else:
+                            ang_v = _ag_get_float(item, "angle", "theta", "ang", "a", default=-9999.0)
+                            if ang_v > -9000:
+                                rad_o = _ag_get_float(item, "orbit_r", "dist", "radius_orbit", "ring_r", "track_r", default=outer_r * 0.74)
+                                if 0.0 < rad_o <= 1.5:
+                                    rad_o = outer_r * rad_o
+                                ang_rad = math.radians(ang_v) if abs(ang_v) > 6.5 else ang_v
+                                px = cx + math.cos(ang_rad) * rad_o
+                                py = cy + math.sin(ang_rad) * rad_o
+                        rad_b = _ag_get_float(item, "r", "size", "radius", default=4.0)
+                        col_b = getattr(item, "color", getattr(item, "col", col_b))
+                        al_b = _ag_get_float(item, "alpha", "opacity", "life", default=0.88)
+
+                    if px is None or py is None:
+                        continue
+                    if al_b > 1.5:
+                        al_b /= 255.0
+                    if al_b <= 0.02 or rad_b <= 0.5:
+                        continue
+                    # Support relative center-offset coordinates (-1..1 or -outer_r..outer_r) vs widget pixel coords
+                    if -1.5 <= px <= 1.5 and -1.5 <= py <= 1.5 and w > 40:
+                        px = cx + px * outer_r
+                        py = cy + py * outer_r
+                    _draw_glass_bubble_sphere(p, px, py, rad_b, col_b, alpha_scale=al_b, light=light)
+
+        # 5. Center Crystal Lens Sphere
+        inner_r = outer_r * 0.45
+        inner_rect = QRectF(cx - inner_r, cy - inner_r, inner_r * 2.0, inner_r * 2.0)
+        render_frosted_surface(widget, p, inner_rect, inner=False, emerald=is_conn, active=False, circle=True)
+
+        ig = QRadialGradient(QPointF(cx, cy - inner_r * 0.18), inner_r * 1.05)
+        tint_c = QColor("#10B981" if is_conn else ("#D49B35" if light else "#E2B866"))
+        tint_c.setAlpha(42 if light else 52)
+        ig.setColorAt(0.0, QColor(255, 255, 255, 72 if light else 32))
+        ig.setColorAt(0.62, tint_c)
+        ig.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(ig)
+        p.drawEllipse(inner_rect.adjusted(2, 2, -2, -2))
+
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(gold_c, 1.8))
+        p.drawEllipse(inner_rect.adjusted(1.5, 1.5, -1.5, -1.5))
+        p.setPen(QPen(QColor(255, 255, 255, 195 if light else 115), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(inner_rect.adjusted(5.5, 5.5, -5.5, -5.5), 52 * 16, 112 * 16)
+
+        # 6. Padlock icon + frosted flag pill
+        lock_col = QColor("#059669" if light else "#34D399") if is_conn else QColor("#B45309" if light else "#E8C678")
+        p.setPen(QPen(lock_col, 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(cx - 8.5, cy - 12.0, 17.0, 12.5), 3.5, 3.5)
+        p.drawArc(QRectF(cx - 5.5, cy - 21.5, 11.0, 12.0), 0 if is_conn else 20 * 16, 180 * 16 if is_conn else 145 * 16)
+        p.setBrush(lock_col); p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(cx, cy - 5.8), 2.1, 2.1)
+
+        fp_r = QRectF(cx - 14.0, cy + 5.5, 28.0, 18.0)
+        render_frosted_surface(widget, p, fp_r, radius=6.0, inner=True)
+        _ag_draw_flag_or_globe(p, cc, fp_r.adjusted(4, 2, -4, -2), light=light)
+    finally:
+        p.end()
+

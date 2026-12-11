@@ -10,7 +10,7 @@ from typing import Dict, List, Tuple
 
 
 APP_NAME = "Alan-RIP-Dpi"
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 
 
 COUNTRY_METADATA: Dict[str, Tuple[str, str]] = {
@@ -388,6 +388,21 @@ class EngineSettings:
     racing_enabled: bool = True
     telegram_mtproto_routing: bool = True
     subnets_repo_url: str = "https://raw.githubusercontent.com/DrAlanK/Alan-RIP-Dpi/refs/heads/main/subnets.txt"
+    ui_style_theme: str = "neumorphic"
+    ui_compact_mode: bool = True
+    finalmask_enabled: bool = False
+    finalmask_json: str = '{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","length":"10-30","delay":"5-15","maxSplit":64}}]}'
+    warm_pool_mode: str = "AUTO"
+    direct_dns_primary: str = "https://1.1.1.1/dns-query"
+    direct_dns_backup: str = "https://dns.google/dns-query"
+    direct_block_quic: bool = True
+    direct_ip_preference: str = "prefer_v4"
+    direct_auto_mode: bool = True
+    direct_dns_parallel_query: bool = True
+    direct_dns_serve_stale: bool = True
+    direct_dns_validate_region: bool = False
+    direct_telegram_xray_fallback: bool = True
+    active_dns_profile_name: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -653,3 +668,53 @@ def filter_vectors_by_mode(engine_mode: str) -> List[BypassVector]:
         pool = list(VECTOR_REGISTRY)
     pool.sort(key=lambda v: rank_map.get(v.vector_id, 999))
     return pool
+
+
+def normalize_subscription_url(url: str) -> str:
+    """
+    Canonicalizes subscription URL for deduplication (v1.8.0):
+    lowercases scheme/host only (preserving case-sensitive path), drops trailing /,
+    drops default :443/:80 ports, strips utm_* params & #fragment, sorts remaining query params.
+    """
+    import urllib.parse
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    p = urllib.parse.urlsplit(raw)
+    scheme = (p.scheme or "https").lower()
+    host = (p.hostname or "").lower()
+    port = p.port
+    if (scheme == "https" and port == 443) or (scheme == "http" and port == 80):
+        port = None
+    netloc = f"[{host}]" if ":" in host else host
+    if port:
+        netloc = f"{netloc}:{port}"
+    path = p.path.rstrip("/") or ""
+    q_pairs = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(p.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_")
+    ]
+    q_pairs.sort(key=lambda kv: (kv[0], kv[1]))
+    query = urllib.parse.urlencode(q_pairs)
+    return urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
+
+
+def parse_v2rayng_per_app_list(raw_text: str):
+    """Parses v2rayNG Per-App list format (first line true/false determines bypass vs include mode)."""
+    lines = [ln.strip() for ln in str(raw_text or "").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if not lines:
+        return "include", []
+    mode = "include"
+    start_idx = 0
+    if lines[0].lower() in ("true", "false"):
+        mode = "exclude" if lines[0].lower() == "true" else "include"
+        start_idx = 1
+    apps = [ln for ln in lines[start_idx:] if ln]
+    return mode, apps
+
+
+def export_v2rayng_per_app_list(mode: str, apps: list) -> str:
+    first = "true" if str(mode or "").lower() == "exclude" else "false"
+    body = [str(a).strip() for a in (apps or []) if str(a).strip()]
+    return "\n".join([first] + body) + "\n"

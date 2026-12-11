@@ -415,3 +415,64 @@ class AlanQtBackendController(QObject):
 
     def connect_repo_node_by_uri(self, uri: str, name: str = '') -> bool:
         return self.engine.connect_repo_node_by_uri(uri=uri, name=name)
+
+    def get_dns_catalog(self, provider: str = 'ALL', protocol: str = 'ALL', category: str = 'ALL') -> list:
+        return self.engine.get_dns_catalog(provider=provider, protocol=protocol, category=category)
+
+    def get_dns_providers(self) -> list:
+        return self.engine.get_dns_providers()
+
+    def add_custom_dns_bulk(self, raw_text: str, default_proto: str = 'DoH') -> int:
+        return self.engine.add_custom_dns_bulk(raw_text, default_proto=default_proto)
+
+    def start_pro_dns_scan(self, options: dict, on_row=None, on_progress=None, on_done=None) -> None:
+        self.engine.start_pro_dns_scan_async(options, on_row=on_row, on_progress=on_progress, on_done=on_done)
+
+    def stop_pro_dns_scan(self) -> list:
+        return self.engine.stop_pro_dns_scan()
+
+    def get_last_dns_scan_results(self) -> list:
+        return self.engine.get_last_dns_scan_results()
+
+    def remove_broken_dns_results(self) -> list:
+        return self.engine.remove_broken_dns_results()
+
+    def clear_dns_scan_results(self) -> None:
+        self.engine.clear_dns_scan_results()
+
+    def get_saved_dns_profiles(self) -> list:
+        return self.engine.get_saved_dns_profiles()
+
+    def save_dns_profile(self, profile: dict) -> dict:
+        return self.engine.save_dns_profile(profile)
+
+    def delete_dns_profile(self, uid: str) -> list:
+        return self.engine.delete_dns_profile(uid)
+
+    def run_dns_domain_method_lab(self, dns_address: str, app_keys: list, vector_ids: list = None, on_done=None) -> None:
+        self.engine.run_dns_domain_method_lab_async(dns_address, app_keys, vector_ids=vector_ids, on_done=on_done)
+
+    def run_mtu_finder(self, target: str = '1.1.1.1', auto_apply: bool = True, on_step=None, on_done=None) -> None:
+        self.engine.run_mtu_finder_async(target=target, auto_apply=auto_apply, on_step=on_step, on_done=on_done)
+
+    def apply_finalmask_live(self, enabled: bool, raw_json: str) -> tuple:
+        return self.engine.apply_finalmask_live(enabled, raw_json)
+
+    def set_warm_pool_mode(self, mode: str) -> str:
+        return self.engine.set_warm_pool_mode(mode)
+
+    def reload_local_subnets_database(self) -> list:
+        return self.engine.reload_local_subnets_database()
+
+    def get_all_cloneable_configs(self) -> list:
+        return self.engine.get_all_cloneable_configs()
+
+    def clone_endpoints_to_configs(self, endpoints: list, target_mode: str = 'active', target_uids: list = None) -> tuple:
+        res = self.engine.clone_endpoints_to_configs(endpoints, target_mode=target_mode, target_uids=target_uids)
+        if hasattr(self, 'refresh_all'):
+            try: self.refresh_all()
+            except Exception: pass
+        return res
+
+    def inspect_config_for_lab(self, uid_or_uri: str = '') -> dict:
+        return self.engine.inspect_config_for_lab(uid_or_uri)

@@ -203,6 +203,26 @@ class WarmSocketPool:
         with self._lock:
             return len(self._pool)
 
+    def set_mode(self, mode: str) -> str:
+        m = str(mode or 'AUTO').strip().upper()
+        if m not in ('AUTO', 'FAST', 'OFF'):
+            m = 'AUTO'
+        with self._lock:
+            self._mode = m
+            if m == 'OFF':
+                self.MAX_SOCKETS = 0
+                self._enabled = False
+                self._clear_locked()
+            elif m == 'FAST':
+                self.MAX_SOCKETS = 3
+                self.MAX_AGE_SEC = 25.0
+                self._enabled = True
+            else:
+                self.MAX_SOCKETS = 2
+                self.MAX_AGE_SEC = 45.0
+                self._enabled = True
+        return m
+
 
 class AdaptiveRacingDialer:
     """

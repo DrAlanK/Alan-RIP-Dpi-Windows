@@ -1,3 +1,5 @@
+import os
+import json
 import random
 import re
 import time
@@ -1227,7 +1229,37 @@ class BrandLogoWidget(QWidget):
         self._palette = palette
         self.update()
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
+        from alan_dpi.ui.animated_widgets import get_global_ui_visual_style, render_frosted_surface
+        if get_global_ui_visual_style() == 'glassmorphism':
+            import os
+            from PySide6.QtCore import QRectF
+            from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPixmap
+            p = QPainter(self)
+            try:
+                p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+                r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+                rad = min(11.0, r.height() / 2.0)
+                render_frosted_surface(self, p, r, radius=rad, inner=True)
+                if not hasattr(self, '_glass_logo_ico_pix') or self._glass_logo_ico_pix.isNull():
+                    _base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+                    _ico = os.path.join(_base, 'assets', 'logo.ico')
+                    _px = QIcon(_ico).pixmap(64, 64) if os.path.isfile(_ico) else QPixmap()
+                    if _px.isNull() and os.path.isfile(_ico):
+                        _px = QPixmap(_ico)
+                    self._glass_logo_ico_pix = _px
+                if not self._glass_logo_ico_pix.isNull():
+                    ir = r.adjusted(2.5, 2.5, -2.5, -2.5)
+                    clip = QPainterPath()
+                    clip.addRoundedRect(ir, max(4.0, rad - 2.0), max(4.0, rad - 2.0))
+                    p.setClipPath(clip)
+                    p.drawPixmap(ir.toRect(), self._glass_logo_ico_pix)
+            finally:
+                p.end()
+            return
+        self._paint_event_neu_orig(event)
+
+    def _paint_event_neu_orig(self, _event) -> None:
         painter = QPainter(self)
         well = QRectF(1.5, 1.5, self.width() - 3.0, self.height() - 3.0)
         draw_neu_inset(painter, well, 10.0, self._palette, depth=2.8)
@@ -1301,6 +1333,18 @@ class TopBrandHeaderBar(NeuCard):
         self.origin_flag.set_palette_theme(palette)
         self.theme_btn.set_icon_name("sun" if palette.is_dark else "moon")
         self.theme_btn.set_palette_theme(palette)
+
+    def paintEvent(self, event) -> None:
+        from alan_dpi.ui.animated_widgets import get_global_ui_visual_style, render_frosted_surface
+        if get_global_ui_visual_style() == 'glassmorphism':
+            from PySide6.QtCore import QRectF
+            from PySide6.QtGui import QPainter
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            render_frosted_surface(self, p, QRectF(self.rect()).adjusted(2.0, 2.0, -2.0, -2.0), radius=14.0, inner=False)
+            p.end()
+            return
+        super().paintEvent(event)
 
 
 class AlanMainWindow(QMainWindow):
@@ -1529,6 +1573,11 @@ class AlanMainWindow(QMainWindow):
             self.close()
 
     def closeEvent(self, event) -> None:
+        try:
+            from alan_dpi.ui.theme_orchestrator import ThemeOrchestrator
+            ThemeOrchestrator.save_current_state(self)
+        except Exception:
+            pass
         min_to_tray = get_bool(self._settings_cache, "minimize_to_tray", True)
         if (not self._force_quit) and min_to_tray and QSystemTrayIcon.isSystemTrayAvailable():
             event.ignore()
@@ -2158,6 +2207,9 @@ class AlanMainWindow(QMainWindow):
             self.configs_page.known_group_names(),
             detected_sel,
         )
+        if hasattr(self, 'home_page') and hasattr(self.home_page, 'prune_home_outbound_combo'):
+            try: self.home_page.prune_home_outbound_combo(self._call_ctrl('get_all_cloneable_configs') or [])
+            except Exception: pass
 
     @Slot(list)
     def on_verified_outputs_updated(self, outputs: list) -> None:
@@ -2295,6 +2347,7 @@ class AlanMainWindow(QMainWindow):
     def toggle_language(self) -> None:
         new_lang = I18N.toggle_language()
         self._handle_single_setting("ui_language", new_lang)
+        self._sync_glass_after_day_night()
 
     def _on_language_changed(self, lang: str) -> None:
         self.setUpdatesEnabled(False)
@@ -2330,10 +2383,12 @@ class AlanMainWindow(QMainWindow):
             self._sync_tray_state()
         finally:
             self.setUpdatesEnabled(True)
+        self._sync_glass_after_day_night()
 
     def toggle_theme(self) -> None:
         target = LIGHT_PALETTE if self._palette.is_dark else DARK_PALETTE
         self.apply_theme(target)
+        self._sync_glass_after_day_night()
 
     def apply_theme(self, palette: ThemePalette) -> None:
         self.setUpdatesEnabled(False)
@@ -2366,6 +2421,7 @@ class AlanMainWindow(QMainWindow):
             self.about_page.set_palette_theme(palette)
         finally:
             self.setUpdatesEnabled(True)
+        self._sync_glass_after_day_night()
 
 
 
@@ -2450,12 +2506,36 @@ class AlanMainWindow(QMainWindow):
         pg = getattr(self, '_power_guard', None)
         if pg is not None:
             QTimer.singleShot(50, lambda: pg.sync_window_power(self))
+        if not getattr(self, '_orch_first_show_done', False):
+            self._orch_first_show_done = True
+            from alan_dpi.ui.theme_orchestrator import ThemeOrchestrator
+            _bt = getattr(self, '_orch_boot_target', None)
+            if isinstance(_bt, tuple) and len(_bt) == 3:
+                ThemeOrchestrator.apply_all(self, style_theme=_bt[0], is_light=_bt[1], is_fa=_bt[2], persist=False)
+            else:
+                ThemeOrchestrator.restore_on_boot(self, day_toggle_name='toggle_theme', lang_toggle_name='toggle_language')
+
 
     def _wire_v170_features(self) -> None:
         from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
-        from alan_dpi.ui.pages import HomeLocationHubDialog, UniversalIpScannerDialog
+        from alan_dpi.engine.models import export_v2rayng_per_app_list, parse_v2rayng_per_app_list
+        from alan_dpi.ui.pages import HomeLocationHubDialog, SavedDnsProfilesDialog
 
-        # 1. Home inline E2E Ping & compact 3-Tab Location/Protocol/SpeedTest Dialog
+        ctrl = getattr(self, "controller", None)
+        if ctrl is not None and hasattr(ctrl, "engine"):
+            st = ctrl.engine.settings
+            self._restore_ui_state_synchronously()
+
+        # 0.5 Prune ghost/deleted configs from HomePage Final Outbound dropdown on boot
+        def _prune_home_outbound_boot():
+            _hp = getattr(self, 'home_page', None)
+            if _hp is not None and hasattr(_hp, 'prune_home_outbound_combo'):
+                if ctrl is not None and hasattr(ctrl, 'engine') and hasattr(ctrl.engine, 'prune_stale_verified_outbounds'):
+                    ctrl.engine.prune_stale_verified_outbounds()
+                _hp.prune_home_outbound_combo(self._call_ctrl('get_all_cloneable_configs') or [])
+        QTimer.singleShot(450, _prune_home_outbound_boot)
+
+        # 1. Home inline E2E Ping & 3-Tab Location/Protocol/SpeedTest Dialog
         hp = getattr(self, "home_page", None)
         if hp is not None and hasattr(hp, "home_e2e_ping_requested"):
             def _on_e2e_ping():
@@ -2474,90 +2554,212 @@ class AlanMainWindow(QMainWindow):
                 sel_loc = self._call_ctrl("get_selected_auto_location") or "AUTO"
                 protos = self._call_ctrl("get_auto_pool_protocols") or []
                 sel_p = self._call_ctrl("get_selected_auto_protocol") or "ALL"
-
-                dlg = HomeLocationHubDialog(
-                    self,
-                    locations=locs,
-                    selected_loc=sel_loc,
-                    protocols=protos,
-                    selected_proto=sel_p,
-                )
-
-                def _on_hub_loc(code: str):
-                    self._call_ctrl("set_auto_location", code)
-
+                dlg = HomeLocationHubDialog(self, locations=locs, selected_loc=sel_loc, protocols=protos, selected_proto=sel_p)
+                dlg.location_selected.connect(lambda code: self._call_ctrl("set_auto_location", code))
                 def _on_hub_refresh():
                     self._call_ctrl("refresh_auto_pool")
-                    def _after():
-                        n_locs = self._call_ctrl("get_auto_locations") or []
-                        n_sel = self._call_ctrl("get_selected_auto_location") or "AUTO"
-                        n_protos = self._call_ctrl("get_auto_pool_protocols") or []
-                        n_p = self._call_ctrl("get_selected_auto_protocol") or "ALL"
-                        dlg.locations_synced.emit(n_locs, n_sel, n_protos, n_p)
-                    QTimer.singleShot(1400, _after)
-
-                def _on_proto_filter(key: str):
-                    self._call_ctrl("set_auto_protocol_filter", key)
-
-                def _on_repo_spd_start():
-                    self._call_ctrl(
-                        "start_repo_speedtest",
-                        12,
-                        lambda row: dlg.repo_speed_row_ready.emit(dict(row)),
-                        lambda rows: dlg.repo_speed_finished.emit(list(rows or [])),
-                    )
-
-                dlg.location_selected.connect(_on_hub_loc)
+                    QTimer.singleShot(1400, lambda: dlg.locations_synced.emit(
+                        self._call_ctrl("get_auto_locations") or [],
+                        self._call_ctrl("get_selected_auto_location") or "AUTO",
+                        self._call_ctrl("get_auto_pool_protocols") or [],
+                        self._call_ctrl("get_selected_auto_protocol") or "ALL",
+                    ))
                 dlg.repo_refresh_requested.connect(_on_hub_refresh)
-                dlg.protocol_filter_changed.connect(_on_proto_filter)
-                dlg.repo_speedtest_requested.connect(_on_repo_spd_start)
+                dlg.protocol_filter_changed.connect(lambda key: self._call_ctrl("set_auto_protocol_filter", key))
+                dlg.repo_speedtest_requested.connect(lambda: self._call_ctrl(
+                    "start_repo_speedtest", 12,
+                    lambda row: dlg.repo_speed_row_ready.emit(dict(row)),
+                    lambda rows: dlg.repo_speed_finished.emit(list(rows or [])),
+                ))
                 dlg.repo_speedtest_stop_requested.connect(lambda: self._call_ctrl("stop_repo_speedtest"))
-                dlg.repo_speed_connect_requested.connect(lambda u, nm: self._call_ctrl("connect_repo_node_by_uri", u, nm))
+                dlg.repo_speed_connect_requested.connect(lambda u, nm: (setattr(hp, "_active_dns_status_override", ""), self._call_ctrl("connect_repo_node_by_uri", u, nm)))
                 dlg.finished.connect(lambda _r: self._call_ctrl("stop_repo_speedtest"))
                 dlg.exec()
 
             hp.home_e2e_ping_requested.connect(_on_e2e_ping)
             hp.open_home_hub_requested.connect(_open_home_hub)
 
-        # 2. Lab Radar Tab -> Universal Multi-Port IP Scanner Dialog
+        # 2. LabPage Embedded Tab 1 (Pro 3-Stage IP Scanner) & Embedded Tab 2 (Pro DNS + App Method Lab)
         lp = getattr(self, "lab_page", None)
-        if lp is not None and hasattr(lp, "open_universal_ip_scanner_requested"):
-            def _open_ip_scanner():
-                dcs = self._call_ctrl("get_subnet_datacenters") or []
-                ctrl = getattr(self, "controller", None)
-                s_url = ""
-                if ctrl is not None and hasattr(ctrl, "engine"):
-                    s_url = str(getattr(ctrl.engine.settings, "subnets_repo_url", "") or "")
-                dlg = UniversalIpScannerDialog(self, datacenters=dcs, subnets_url=s_url)
+        if lp is not None:
+            ip_w = getattr(lp, "embedded_ip_scanner", None)
+            if ip_w is not None:
+                def _hydrate_ip_tab():
+                    dcs = self._call_ctrl("get_subnet_datacenters") or []
+                    ip_w.populate_datacenters(dcs)
+                    if ctrl is not None and hasattr(ctrl, "engine"):
+                        ip_w.load_saved_prefs(ctrl.engine._get_universal_ip_scanner().load_prefs())
+                        ip_w.enable_auto_persist_prefs(ctrl.engine._get_universal_ip_scanner().save_prefs)
 
                 def _sync_sub(url_s: str):
                     def _bg():
                         res = self._call_ctrl("sync_subnets_database", url_s)
                         if isinstance(res, tuple) and len(res) == 3:
-                            dlg.subnets_sync_finished.emit(bool(res[0]), str(res[1]), list(res[2]))
+                            ip_w.subnets_sync_finished.emit(bool(res[0]), str(res[1]), list(res[2]))
                         else:
-                            dlg.subnets_sync_finished.emit(False, "خطا در همگام‌سازی", [])
+                            ip_w.subnets_sync_finished.emit(False, "خطا در همگام‌سازی", [])
                     import threading; threading.Thread(target=_bg, daemon=True).start()
 
-                def _start_sc(opts: dict):
+                def _start_ip_sc(opts: dict):
+                    if ctrl is not None and hasattr(ctrl, "engine"):
+                        ctrl.engine._get_universal_ip_scanner().save_prefs(opts)
                     self._call_ctrl(
-                        "start_universal_ip_scan",
-                        opts,
-                        lambda r: dlg.scan_row_ready.emit(dict(r)),
-                        lambda d, t: dlg.scan_progress.emit(int(d), int(t)),
-                        lambda rs: dlg.scan_finished.emit(list(rs or [])),
+                        "start_universal_ip_scan", opts,
+                        lambda r: ip_w.scan_row_ready.emit(dict(r)),
+                        lambda d, t: ip_w.scan_progress.emit(int(d), int(t)),
+                        lambda rs: ip_w.scan_finished.emit(list(rs or [])),
                     )
 
-                dlg.subnets_sync_requested.connect(_sync_sub)
-                dlg.scan_start_requested.connect(_start_sc)
-                dlg.scan_stop_requested.connect(lambda: self._call_ctrl("stop_universal_ip_scan"))
-                dlg.clone_ip_requested.connect(lambda ip_s, _p, _dc: self._call_ctrl("clone_config_with_clean_ips", [ip_s]))
-                dlg.finished.connect(lambda _r: self._call_ctrl("stop_universal_ip_scan"))
+                def _reload_local_sub():
+                    dcs_now = self._call_ctrl("reload_local_subnets_database") or []
+                    ip_w.populate_datacenters(dcs_now)
+                    ip_w.status_lbl.setText(f"\u200fفایل subnets.txt مجدداً خوانده شد ({len(dcs_now)} دیتاسنتر).")
+
+                def _handle_clone_endpoints(endpoints: list, mode: str):
+                    from alan_dpi.ui.pages import ConfigPickerDialog
+                    if mode in ("one", "multi"):
+                        cfgs = self._call_ctrl("get_all_cloneable_configs") or []
+                        if not cfgs:
+                            ip_w.status_lbl.setText("\u200fهیچ کانفیگی در لیست موجود نیست.")
+                            return
+                        dlg_p = ConfigPickerDialog(
+                            self,
+                            configs=cfgs,
+                            multi=(mode == "multi"),
+                            title=("انتخاب چند کانفیگ هدف" if mode == "multi" else "انتخاب یک کانفیگ هدف"),
+                        )
+                        if not dlg_p.exec() or not dlg_p.selected_uids:
+                            return
+                        res = self._call_ctrl("clone_endpoints_to_configs", endpoints, "selected", dlg_p.selected_uids)
+                    else:
+                        res = self._call_ctrl("clone_endpoints_to_configs", endpoints, mode, None)
+                    if isinstance(res, tuple) and len(res) >= 2:
+                        ip_w.status_lbl.setText("\u200f" + str(res[1]))
+
+                def _send_ip_to_method_lab(row: dict):
+                    ip_s = str(row.get("ip") or "")
+                    p_i = int(row.get("port") or 443)
+                    if ip_s:
+                        self._call_ctrl("clone_endpoints_to_configs", [row], "active", None)
+                    lp.receive_config_for_tab(0, {"name": f"{ip_s}:{p_i}", "host": ip_s, "port": p_i})
+
+                ip_w.subnets_reload_local_requested.connect(_reload_local_sub)
+                ip_w.subnets_sync_requested.connect(_sync_sub)
+                ip_w.scan_start_requested.connect(_start_ip_sc)
+                ip_w.scan_stop_requested.connect(lambda: self._call_ctrl("stop_universal_ip_scan"))
+                ip_w.clone_endpoints_requested.connect(_handle_clone_endpoints)
+                ip_w.send_ip_to_method_lab_requested.connect(_send_ip_to_method_lab)
+                _hydrate_ip_tab()
+
+            dns_w = getattr(lp, "embedded_dns_scanner", None)
+            if dns_w is not None:
+                def _hydrate_dns_tab():
+                    dns_w.populate_providers(self._call_ctrl("get_dns_providers") or [])
+                    dns_w.load_initial_results(self._call_ctrl("get_last_dns_scan_results") or [])
+                    _cfg_d = self._get_configs_dir_path()
+                    dns_w.enable_auto_persist_prefs(os.path.join(_cfg_d, 'dns_scanner_prefs.json'))
+                    if hasattr(lp, 'enable_method_lab_auto_persist'):
+                        lp.enable_method_lab_auto_persist(os.path.join(_cfg_d, 'method_lab_prefs.json'))
+
+                def _apply_dns_pair(primary: str, backup: str, connect_direct: bool):
+                    upd = {}
+                    if primary:
+                        upd["remote_dns_server"] = primary
+                        upd["direct_dns_primary"] = primary
+                        upd["active_dns_profile_name"] = primary
+                    if backup:
+                        upd["backup_remote_dns"] = backup
+                        upd["direct_dns_backup"] = backup
+                    if upd:
+                        self._call_ctrl("apply_pro_settings", upd)
+                    if connect_direct and primary:
+                        if hp is not None:
+                            hp._active_dns_status_override = primary
+                        self._call_ctrl("apply_doh_to_tunnel_dns", primary)
+                        self._call_ctrl("toggle_system_doh_veil", True)
+
+                dns_w.scan_requested.connect(lambda opts: self._call_ctrl(
+                    "start_pro_dns_scan", opts,
+                    lambda r: dns_w.scan_row_ready.emit(dict(r)),
+                    lambda d, t: dns_w.scan_progress.emit(int(d), int(t)),
+                    lambda rs: dns_w.scan_finished.emit(list(rs or [])),
+                ))
+                dns_w.scan_stop_requested.connect(lambda: self._call_ctrl("stop_pro_dns_scan"))
+                dns_w.add_custom_requested.connect(lambda txt, pr: self._call_ctrl("add_custom_dns_bulk", txt, pr))
+                dns_w.remove_broken_requested.connect(lambda: self._call_ctrl("remove_broken_dns_results"))
+                dns_w.clear_all_requested.connect(lambda: self._call_ctrl("clear_dns_scan_results"))
+                dns_w.apply_dns_pair_requested.connect(_apply_dns_pair)
+                dns_w.save_dns_profile_requested.connect(lambda p: self._call_ctrl("save_dns_profile", p))
+                dns_w.method_lab_requested.connect(lambda addr, apps: self._call_ctrl(
+                    "run_dns_domain_method_lab", addr, apps, None,
+                    lambda rep: dns_w.method_lab_finished.emit(dict(rep or {})),
+                ))
+                _hydrate_dns_tab()
+
+        # 3. ConfigsPage -> Saved DNS Profiles Dialog
+        cp = getattr(self, "configs_page", None)
+        if cp is not None and hasattr(cp, "open_dns_profiles_requested"):
+            def _open_dns_profiles():
+                profs = self._call_ctrl("get_saved_dns_profiles") or []
+                dlg = SavedDnsProfilesDialog(self, profiles=profs)
+                dlg.save_dns_profile_requested.connect(lambda p: self._call_ctrl("save_dns_profile", p))
+                dlg.delete_dns_profile_requested.connect(lambda uid: self._call_ctrl("delete_dns_profile", uid))
+
+                def _conn_dns_prof(p: dict):
+                    addr = str(p.get("primary_dns") or "")
+                    nm = str(p.get("name") or addr)
+                    vid = str(p.get("vector_id") or "")
+                    upd = {"remote_dns_server": addr, "direct_dns_primary": addr, "active_dns_profile_name": nm}
+                    if p.get("backup_dns"):
+                        upd["backup_remote_dns"] = str(p["backup_dns"])
+                    if vid:
+                        upd["strict_method_lock"] = True
+                        upd["locked_vector_id"] = vid
+                    self._call_ctrl("apply_pro_settings", upd)
+                    if hp is not None:
+                        hp._active_dns_status_override = f"{nm} ({vid or 'Direct'})"
+                    self._call_ctrl("apply_doh_to_tunnel_dns", addr)
+                    self._call_ctrl("toggle_system_doh_veil", True)
+
+                dlg.connect_dns_profile_requested.connect(_conn_dns_prof)
                 dlg.exec()
 
-            lp.open_universal_ip_scanner_requested.connect(_open_ip_scanner)
+            cp.open_dns_profiles_requested.connect(_open_dns_profiles)
+            if not hasattr(cp, "btn_send_cfg_to_lab"):
+                from alan_dpi.ui.animated_widgets import ActionPillButton
+                from alan_dpi.ui.pages import _find_layout_owning_widget, _styled_popup_menu
+                cp.btn_send_cfg_to_lab = ActionPillButton("spark", "\u200fارسال به آزمایشگاه ▾", variant="ghost")
+                def _open_send_lab_menu():
+                    from PySide6.QtGui import QCursor
+                    cfgs = self._call_ctrl("get_all_cloneable_configs") or []
+                    sel_uid = ""
+                    if ctrl is not None and hasattr(ctrl, "engine"):
+                        sel_uid = str(getattr(ctrl.engine, "selected_uid", "") or getattr(ctrl.engine.snapshot, "selected_uid", "") or "")
+                    if not sel_uid and cfgs:
+                        sel_uid = str(cfgs[0].get("uid") or "")
+                    def _go(tab_idx: int):
+                        info = self._call_ctrl("inspect_config_for_lab", sel_uid) or {}
+                        if hasattr(self, "_switch_page"):
+                            try: self._switch_page(2)
+                            except Exception: pass
+                        elif hasattr(self, "stack") and self.stack.count() > 2:
+                            self.stack.setCurrentIndex(2)
+                        if lp is not None and hasattr(lp, "receive_config_for_tab"):
+                            lp.receive_config_for_tab(tab_idx, info)
+                    m = _styled_popup_menu(cp)
+                    m.addAction("ارسال به آزمایشگاه متد (تب ۱)").triggered.connect(lambda: _go(0))
+                    m.addAction("ارسال به اسکنر IP (تنظیم خودکار SNI، پورت و CDN)").triggered.connect(lambda: _go(1))
+                    m.addAction("ارسال به اسکنر DNS (تست ریزالو روی دامنه کانفیگ)").triggered.connect(lambda: _go(2))
+                    m.exec(QCursor.pos())
+                cp.btn_send_cfg_to_lab.clicked.connect(_open_send_lab_menu)
+                if hasattr(cp, "btn_open_dns_profiles"):
+                    pw = cp.btn_open_dns_profiles.parentWidget()
+                    if pw is not None and pw.layout() is not None:
+                        ow = _find_layout_owning_widget(pw.layout(), cp.btn_open_dns_profiles)
+                        if ow is not None:
+                            ow.addWidget(cp.btn_send_cfg_to_lab)
 
-        # 3. Settings Carrier Memory & Full Backup/Restore
+        # 4. Settings Theme Switch, MTU Finder, Live FinalMask, Per-App v2rayNG, CarrierMemory & Backup
         rp = getattr(self, "routing_page", None) or getattr(self, "settings_page", None)
         if rp is not None and hasattr(rp, "backup_export_file_requested"):
             def _refresh_cm():
@@ -2565,49 +2767,79 @@ class AlanMainWindow(QMainWindow):
                 if isinstance(summ, dict) and hasattr(rp, "update_carrier_memory_badge"):
                     rp.update_carrier_memory_badge(summ)
 
-            def _clear_cm():
-                summ = self._call_ctrl("clear_carrier_memory")
-                if isinstance(summ, dict) and hasattr(rp, "update_carrier_memory_badge"):
-                    rp.update_carrier_memory_badge(summ)
+            def _on_theme_chg(theme_s: str, _comp_b: bool):
+                self.apply_ui_style_theme(theme_s)
+                self._call_ctrl("apply_pro_settings", {"ui_style_theme": theme_s})
 
-            def _exp_file():
-                fp, _ = QFileDialog.getSaveFileName(self, "ذخیره فایل پشتیبان Alan-RIP-Dpi", "alan_rip_dpi_backup.json", "JSON Backup (*.json)")
+            def _on_mtu():
+                rp.btn_mtu_finder.setEnabled(False)
+                rp.mtu_finder_lbl.setText("\u200fدر حال اجرای تست دودویی PMTU...")
+                self._call_ctrl("run_mtu_finder", "1.1.1.1", True, None, lambda res: rp.mtu_finder_finished.emit(dict(res or {})))
+
+            def _on_finalmask(en: bool, js_txt: str):
+                res = self._call_ctrl("apply_finalmask_live", en, js_txt)
+                ok_f, msg_f = res if isinstance(res, tuple) else (True, "Applied")
+                rp.finalmask_status_lbl.setStyleSheet(f"color: {'#34D399' if ok_f else '#F87171'}; font-size: 11px; background: transparent;")
+                rp.finalmask_status_lbl.setText("\u200f" + str(msg_f))
+
+            def _on_perapp_imp():
+                fp, _ = QFileDialog.getOpenFileName(self, "ایمپورت لیست Per-App (v2rayNG)", "", "Text (*.txt);;All (*.*)")
                 if not fp:
                     return
-                res = self._call_ctrl("export_full_backup", fp)
-                if isinstance(res, tuple) and res[0]:
-                    rp.backup_status_lbl.setText(f"\u200fبک‌آپ کامل با موفقیت ذخیره شد: {os.path.basename(fp)}")
+                raw = open(fp, "r", encoding="utf-8-sig", errors="ignore").read()
+                mode, apps = parse_v2rayng_per_app_list(raw)
+                self._call_ctrl("apply_pro_settings", {"per_app_mode": mode, "per_app_list": "\n".join(apps)})
+                rp.pro_status_lbl.setText(f"\u200fایمپورت v2rayNG انجام شد: {len(apps)} برنامه (حالت {mode})")
+
+            def _on_perapp_exp():
+                fp, _ = QFileDialog.getSaveFileName(self, "اکسپورت لیست Per-App (v2rayNG)", "per_app_v2rayng.txt", "Text (*.txt)")
+                if not fp:
+                    return
+                mode = getattr(ctrl.engine.settings, "per_app_mode", "include") if (ctrl and hasattr(ctrl, "engine")) else "include"
+                raw_apps = getattr(ctrl.engine.settings, "per_app_list", "") if (ctrl and hasattr(ctrl, "engine")) else ""
+                apps = [x.strip() for x in str(raw_apps).splitlines() if x.strip()]
+                with open(fp, "w", encoding="utf-8") as fh:
+                    fh.write(export_v2rayng_per_app_list(mode, apps))
+                rp.pro_status_lbl.setText(f"\u200fاکسپورت v2rayNG ذخیره شد ({len(apps)} برنامه).")
+
+            def _exp_file():
+                fp, _ = QFileDialog.getSaveFileName(self, "ذخیره بک‌آپ کامل Alan-RIP-Dpi", "alan_rip_dpi_backup.json", "JSON (*.json)")
+                if fp:
+                    res = self._call_ctrl("export_full_backup", fp)
+                    if isinstance(res, tuple) and res[0]:
+                        rp.backup_status_lbl.setText(f"\u200fبک‌آپ کامل ذخیره شد: {os.path.basename(fp)}")
 
             def _copy_clip():
                 res = self._call_ctrl("export_full_backup", "")
                 if isinstance(res, tuple) and res[0] and len(res) >= 3:
                     QApplication.clipboard().setText(str(res[2]))
-                    rp.backup_status_lbl.setText("\u200fمتن JSON بک‌آپ کامل در کلیپ‌بورد کپی شد.")
+                    rp.backup_status_lbl.setText("\u200fمتن JSON بک‌آپ در کلیپ‌بورد کپی شد.")
 
             def _imp_file():
-                fp, _ = QFileDialog.getOpenFileName(self, "انتخاب فایل پشتیبان Alan-RIP-Dpi", "", "JSON Backup (*.json);;All Files (*.*)")
-                if not fp:
-                    return
-                res = self._call_ctrl("import_full_backup", fp)
-                msg = res[1] if isinstance(res, tuple) and len(res) >= 2 else "انجام شد"
-                rp.backup_status_lbl.setText("\u200f" + str(msg))
-                _refresh_cm()
+                fp, _ = QFileDialog.getOpenFileName(self, "بازیابی از فایل بک‌آپ", "", "JSON (*.json);;All (*.*)")
+                if fp:
+                    res = self._call_ctrl("import_full_backup", fp)
+                    rp.backup_status_lbl.setText("\u200f" + str(res[1] if isinstance(res, tuple) and len(res) >= 2 else "انجام شد"))
+                    _refresh_cm()
 
             def _paste_clip():
-                txt = QApplication.clipboard().text() or ""
-                res = self._call_ctrl("import_full_backup", txt)
-                msg = res[1] if isinstance(res, tuple) and len(res) >= 2 else "انجام شد"
-                rp.backup_status_lbl.setText("\u200f" + str(msg))
+                res = self._call_ctrl("import_full_backup", QApplication.clipboard().text() or "")
+                rp.backup_status_lbl.setText("\u200f" + str(res[1] if isinstance(res, tuple) and len(res) >= 2 else "انجام شد"))
                 _refresh_cm()
 
-            rp.carrier_memory_clear_requested.connect(_clear_cm)
+            rp.ui_theme_changed.connect(_on_theme_chg)
+            rp.mtu_finder_requested.connect(_on_mtu)
+            rp.finalmask_apply_requested.connect(_on_finalmask)
+            rp.perapp_v2rayng_import_requested.connect(_on_perapp_imp)
+            rp.perapp_v2rayng_export_requested.connect(_on_perapp_exp)
+            rp.carrier_memory_clear_requested.connect(lambda: rp.update_carrier_memory_badge(self._call_ctrl("clear_carrier_memory") or {}))
             rp.backup_export_file_requested.connect(_exp_file)
             rp.backup_copy_clip_requested.connect(_copy_clip)
             rp.backup_import_file_requested.connect(_imp_file)
             rp.backup_paste_clip_requested.connect(_paste_clip)
             QTimer.singleShot(500, _refresh_cm)
 
-        # 4. Non-blocking Startup Auto-Updater
+        # 5. Startup Auto-Updater
         if hasattr(self, "startup_update_available"):
             def _show_update_popup(info: dict):
                 if not isinstance(info, dict) or not info.get("update_available"):
@@ -2621,20 +2853,86 @@ class AlanMainWindow(QMainWindow):
                 if box.exec() == QMessageBox.StandardButton.Yes:
                     import webbrowser
                     webbrowser.open(url)
-
             self.startup_update_available.connect(_show_update_popup)
+            QTimer.singleShot(4500, lambda: __import__("threading").Thread(
+                target=lambda: (lambda r: self.startup_update_available.emit(r) if isinstance(r, dict) and r.get("update_available") else None)(self._call_ctrl("check_for_updates")),
+                daemon=True,
+            ).start())
 
-            def _check_upd_bg():
-                def _w():
-                    try:
-                        res = self._call_ctrl("check_for_updates")
-                        if isinstance(res, dict) and res.get("update_available"):
-                            self.startup_update_available.emit(res)
-                    except Exception:
-                        pass
-                import threading; threading.Thread(target=_w, daemon=True).start()
+    def _glass_backdrop_paint_hook(self, event) -> None:
+        from alan_dpi.ui.animated_widgets import get_global_ui_visual_style, build_window_frosted_backdrops
+        if get_global_ui_visual_style() == 'glassmorphism':
+            build_window_frosted_backdrops(self)
+            if hasattr(self, '_alan_glass_raw') and not self._alan_glass_raw.isNull():
+                from PySide6.QtGui import QPainter
+                p = QPainter(self)
+                p.drawPixmap(0, 0, self._alan_glass_raw)
+                p.end()
 
-            QTimer.singleShot(4500, _check_upd_bg)
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        self._glass_backdrop_paint_hook(event)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        from alan_dpi.ui.animated_widgets import get_global_ui_visual_style, build_window_frosted_backdrops
+        if get_global_ui_visual_style() == 'glassmorphism':
+            build_window_frosted_backdrops(self)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    def _get_configs_dir_path(self) -> str:
+        from alan_dpi.ui.theme_orchestrator import ThemeOrchestrator
+        return ThemeOrchestrator._configs_dir(self)
+
+    def _ui_state_file_path(self) -> str:
+        from alan_dpi.ui.theme_orchestrator import ThemeOrchestrator
+        return ThemeOrchestrator._state_file(self)
+
+    def _apply_tray_menu_style(self, is_light: bool = False) -> None:
+        from alan_dpi.ui.theme_orchestrator import ThemeOrchestrator
+        ThemeOrchestrator.refresh_menus_only(self)
+
+    def _sync_glass_after_day_night(self) -> None:
+        if getattr(self, "_orch_applying", False) or getattr(self, "_orch_restoring", False):
+            return
+        from alan_dpi.ui.animated_widgets import get_global_ui_visual_style
+        from alan_dpi.ui.theme_orchestrator import ThemeOrchestrator
+        cur = get_global_ui_visual_style()
+        QTimer.singleShot(15, lambda: ThemeOrchestrator.apply_all(self, style_theme=getattr(self, '_orch_active_style', cur), persist=True, user_initiated=True))
+
+    def apply_ui_style_theme(self, theme_name: str = "neumorphic", _compact: bool = False) -> None:
+        from alan_dpi.ui.theme_orchestrator import ThemeOrchestrator
+        ThemeOrchestrator.apply_all(self, style_theme=theme_name, persist=True, user_initiated=True)
+
+    def _restore_ui_state_synchronously(self) -> None:
+        from alan_dpi.ui.theme_orchestrator import ThemeOrchestrator
+        ThemeOrchestrator.restore_on_boot(self, day_toggle_name="toggle_theme", lang_toggle_name="toggle_language")
+
+
+
+
+
+
+
+
+
 
 
 

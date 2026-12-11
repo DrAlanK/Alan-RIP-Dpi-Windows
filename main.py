@@ -1,3 +1,29 @@
+
+# --- Alan-RIP-Dpi Crash Diagnostics (captures native C++ & Python tracebacks to configs/last_crash.log) ---
+_ALAN_CRASH_LOG_INSTALLED = True
+try:
+    import faulthandler as _fh
+    import os as _os
+    import sys as _sys
+    import threading as _th
+    import traceback as _tb
+    _cdir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "configs")
+    _os.makedirs(_cdir, exist_ok=True)
+    _cfh = open(_os.path.join(_cdir, "last_crash.log"), "a", encoding="utf-8", errors="ignore")
+    _fh.enable(file=_cfh, all_threads=True)
+    _orig_excepthook = _sys.excepthook
+    def _alan_excepthook(exc_t, exc_v, exc_tb):
+        try:
+            _cfh.write("\n=== UNHANDLED PYTHON EXCEPTION ===\n")
+            _tb.print_exception(exc_t, exc_v, exc_tb, file=_cfh)
+            _cfh.flush()
+        except Exception:
+            pass
+        _orig_excepthook(exc_t, exc_v, exc_tb)
+    _sys.excepthook = _alan_excepthook
+except Exception:
+    pass
+
 import ctypes
 import importlib
 import inspect

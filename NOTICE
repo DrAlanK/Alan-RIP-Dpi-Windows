@@ -27,7 +27,7 @@ additional terms under Section 7 of GNU AGPL-3.0:
 4. Third-Party Notices:
    - Xray-core: Licensed under the Mozilla Public License 2.0 (MPL-2.0).
      See https://github.com/XTLS/Xray-core
-   - Wintun: Virtual network driver components by the WireGuard team under
+   - Wintun: Virtual network driver components Layer-3 virtual TUN adapter under
      their respective open-source terms (https://www.wintun.net/).
    - Qt for Python (PySide6), PyInstaller, Vazirmatn, JetBrains Mono, and
      GeoIP/GeoSite databases remain governed by their respective licenses.

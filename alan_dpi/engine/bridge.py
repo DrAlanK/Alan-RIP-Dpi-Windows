@@ -572,3 +572,25 @@ class FullDuplexMutatorBridge:
                 client_sock.shutdown(socket.SHUT_WR)
             except Exception:
                 pass
+
+    def set_finalmask(self, enabled: bool, raw_json: str = '') -> tuple:
+        if not enabled:
+            self._finalmask_engine = None
+            self._log('[FinalMask] Disabled live on bridge.')
+            return True, 'Disabled'
+        from alan_dpi.engine.finalmask import FinalMaskFragmentEngine
+        ok, eng, msg = FinalMaskFragmentEngine.parse_and_validate(raw_json)
+        if ok and eng is not None:
+            self._finalmask_engine = eng
+            self._log(f'[FinalMask] Enabled live on bridge -> {msg}')
+            return True, msg
+        self._finalmask_engine = None
+        self._log(f'[FinalMask] Rejected invalid JSON: {msg}')
+        return False, msg
+
+    def _transmit_with_finalmask_if_active(self, remote_sock, payload: bytes, packet_index: int = 1) -> bool:
+        fm = getattr(self, '_finalmask_engine', None)
+        if fm is None or not payload:
+            return False
+        fm.transmit(remote_sock, payload, packet_index=packet_index)
+        return True

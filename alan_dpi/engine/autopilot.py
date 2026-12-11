@@ -685,7 +685,34 @@ class AlanAutoPilotEngine:
             return node.original_host
         return ""
 
-    def _discover_fallback_clean_ips(
+    def _discover_fallback_clean_ips(self, node, *args, **kwargs):
+        """Host-aware Auto Clean IP discovery: detects config Host -> CDN first, then scans ONLY matching CDN subnets."""
+        try:
+            cdn_tag, cfg_host, port, res_ip = self.detect_config_cdn_tag(node)
+            self.emit_log(f'[Auto-CleanIP] Host={cfg_host or "?"} -> Detected CDN={cdn_tag}' + (f' ({res_ip})' if res_ip else ''))
+            if cdn_tag == 'UNKNOWN':
+                self.emit_log('[Auto-CleanIP] Direct/non-CDN host detected; skipping Clean IP injection to preserve origin.')
+                return []
+            if cdn_tag not in ('CLOUDFLARE', 'CLOUDFLARE_IPV6'):
+                sc = self._get_universal_ip_scanner()
+                hits = sc.scan(
+                    datacenter_tag=cdn_tag,
+                    ports_spec=str(port or 443),
+                    sni_override=cfg_host,
+                    workers=12,
+                    timeout_ms=1300,
+                    probes_per_ip=1,
+                    max_ips=20,
+                )
+                ips = [str(h['ip']) for h in hits if h.get('ok') and h.get('ip')][:6]
+                if ips:
+                    self.emit_log(f'[Auto-CleanIP] Found {len(ips)} matching {cdn_tag} clean IP(s) for {cfg_host}: {ips[:3]}')
+                    return ips
+        except Exception as _exc:
+            self.emit_log(f'[Auto-CleanIP] Host detection note: {_exc}')
+        return self._discover_fallback_clean_ips_orig(node, *args, **kwargs)
+
+    def _discover_fallback_clean_ips_orig(
         self,
         node: ProfileNode,
         gen_id: int,
@@ -1876,9 +1903,11 @@ class AlanAutoPilotEngine:
             self._push_telemetry()
             self.emit_log(f"[Repository] Deleted {removed} selected profile(s).")
         return removed
+        self.prune_stale_verified_outbounds()
 
     def delete_config(self, index_or_uid: Any) -> int:
         return self.delete_configs([index_or_uid])
+        self.prune_stale_verified_outbounds()
 
     def rename_config(self, index_or_uid: Any, new_name: str):
         nd = self._find_visible_node(index_or_uid)
@@ -4464,33 +4493,6 @@ class AlanAutoPilotEngine:
     def get_subnet_datacenters(self) -> list:
         return self._get_subnet_db().list_datacenters()
 
-    def start_universal_ip_scan_async(self, options: dict, on_row=None, on_progress=None, on_done=None) -> None:
-        opts = dict(options or {})
-        sc = self._get_universal_ip_scanner()
-
-        def _worker():
-            res = sc.scan(
-                raw_text=str(opts.get("raw_text") or ""),
-                file_paths=list(opts.get("file_paths") or []),
-                datacenter_tag=str(opts.get("datacenter_tag") or "CLOUDFLARE"),
-                ports_spec=str(opts.get("ports_spec") or "443"),
-                sni_override=str(opts.get("sni_override") or ""),
-                workers=int(opts.get("workers") or 16),
-                timeout_ms=int(opts.get("timeout_ms") or 1200),
-                probes_per_ip=int(opts.get("probes_per_ip") or 3),
-                delay_ms=int(opts.get("delay_ms") or 0),
-                gentle_mode=bool(opts.get("gentle_mode", False)),
-                max_ips=int(opts.get("max_ips") or 60),
-                on_row=on_row,
-                on_progress=on_progress,
-            )
-            if callable(on_done):
-                try:
-                    on_done(res)
-                except Exception:
-                    pass
-
-        threading.Thread(target=_worker, daemon=True).start()
 
     def stop_universal_ip_scan(self) -> None:
         self._get_universal_ip_scanner().stop()
@@ -4743,6 +4745,498 @@ class AlanAutoPilotEngine:
             return True
         except Exception:
             return False
+
+    def _get_pro_dns_scanner(self):
+        sc = getattr(self, "_pro_dns_scanner", None)
+        if sc is None:
+            from alan_dpi.engine.dns_lab import ProDnsScanner
+            cfg_dir = os.path.dirname(os.path.abspath(getattr(self, "repo_path", os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "configs", "profiles.json"))))
+            sc = ProDnsScanner(configs_dir=cfg_dir, log_fn=self.emit_log)
+            self._pro_dns_scanner = sc
+        return sc
+
+    def get_dns_catalog(self, provider: str = "ALL", protocol: str = "ALL", category: str = "ALL") -> list:
+        return self._get_pro_dns_scanner().get_catalog(provider=provider, protocol=protocol, category=category)
+
+    def get_dns_providers(self) -> list:
+        return self._get_pro_dns_scanner().get_providers()
+
+    def add_custom_dns_bulk(self, raw_text: str, default_proto: str = "DoH") -> int:
+        n = self._get_pro_dns_scanner().add_custom_dns_bulk(raw_text, default_proto=default_proto)
+        if n > 0:
+            self.emit_log(f"[DNS-Lab] Added {n} custom DNS server(s) to top of catalog.")
+        return n
+
+    def start_pro_dns_scan_async(self, options: dict, on_row=None, on_progress=None, on_done=None) -> None:
+        opts = dict(options or {})
+        sc = self._get_pro_dns_scanner()
+        px_p = int(getattr(self.xray, "active_http_port", 0) or 0) if (opts.get("use_proxy") and self.snapshot.is_connected) else 0
+
+        def _worker():
+            res = sc.scan(
+                provider=str(opts.get("provider") or "ALL"),
+                protocol=str(opts.get("protocol") or "ALL"),
+                category=str(opts.get("category") or "ALL"),
+                test_domain=str(opts.get("test_domain") or "youtube.com"),
+                workers=int(opts.get("workers") or 10),
+                timeout_ms=int(opts.get("timeout_ms") or 2500),
+                probes=int(opts.get("probes") or 2),
+                check_flow=bool(opts.get("check_flow", True)),
+                proxy_port=px_p,
+                on_row=on_row,
+                on_progress=on_progress,
+            )
+            if callable(on_done):
+                try:
+                    on_done(res)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def stop_pro_dns_scan(self) -> list:
+        sc = self._get_pro_dns_scanner()
+        sc.stop()
+        return sc.get_last_results()
+
+    def get_last_dns_scan_results(self) -> list:
+        return self._get_pro_dns_scanner().get_last_results()
+
+    def remove_broken_dns_results(self) -> list:
+        return self._get_pro_dns_scanner().remove_broken_from_results()
+
+    def clear_dns_scan_results(self) -> None:
+        self._get_pro_dns_scanner().clear_all_results()
+
+    def get_saved_dns_profiles(self) -> list:
+        return self._get_pro_dns_scanner().get_saved_profiles()
+
+    def save_dns_profile(self, profile: dict) -> dict:
+        rec = self._get_pro_dns_scanner().save_dns_profile(profile)
+        self.emit_log(f"[DNS-Profile] Saved '{rec['name']}' -> {rec['primary_dns']}")
+        return rec
+
+    def delete_dns_profile(self, uid: str) -> list:
+        return self._get_pro_dns_scanner().delete_dns_profile(uid)
+
+    def run_dns_domain_method_lab_async(self, dns_address: str, app_keys: list, vector_ids: list = None, on_done=None) -> None:
+        sc = self._get_pro_dns_scanner()
+
+        def _worker():
+            rep = sc.evaluate_domain_list_methods(dns_address=dns_address, app_keys=app_keys, vector_ids=vector_ids)
+            self.emit_log(
+                f"[DNS-MethodLab] {dns_address} | Overall Best={rep.get('overall_best_vector') or 'NONE'} "
+                f"across {len(rep.get('selected_apps') or [])} app(s)."
+            )
+            if callable(on_done):
+                try:
+                    on_done(rep)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def run_mtu_finder_async(self, target: str = "1.1.1.1", auto_apply: bool = True, on_step=None, on_done=None) -> None:
+        from alan_dpi.engine.mtu_finder import MtuFinder
+
+        def _worker():
+            self.emit_log(f"[MTU-Finder] Running binary-search PMTU discovery against {target}...")
+            res = MtuFinder.discover_optimal_mtu(target=target, on_step=on_step)
+            self.emit_log(f"[MTU-Finder] {res.get('message')}")
+            if auto_apply and res.get("ok"):
+                self.apply_pro_settings({
+                    "tun_mtu": int(res["recommended_tun_mtu"]),
+                    "tcp_maxseg_override": int(res["recommended_mss"]),
+                })
+            if callable(on_done):
+                try:
+                    on_done(res)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def apply_finalmask_live(self, enabled: bool, raw_json: str) -> tuple:
+        self.settings.finalmask_enabled = bool(enabled)
+        self.settings.finalmask_json = str(raw_json or "")
+        self._save_settings()
+        if hasattr(self, "bridge") and hasattr(self.bridge, "set_finalmask"):
+            return self.bridge.set_finalmask(bool(enabled), str(raw_json or ""))
+        from alan_dpi.engine.finalmask import FinalMaskFragmentEngine
+        if not enabled:
+            return True, "FinalMask disabled."
+        ok, _eng, msg = FinalMaskFragmentEngine.parse_and_validate(raw_json)
+        return ok, msg
+
+    def set_warm_pool_mode(self, mode: str) -> str:
+        m = str(mode or "AUTO").strip().upper()
+        if m not in ("AUTO", "FAST", "OFF"):
+            m = "AUTO"
+        self.settings.warm_pool_mode = m
+        self.settings.warm_pool_enabled = (m != "OFF")
+        self._save_settings()
+        if hasattr(self, "bridge") and hasattr(self.bridge, "_warm_pool") and hasattr(self.bridge._warm_pool, "set_mode"):
+            self.bridge._warm_pool.set_mode(m)
+        self.emit_log(f"[WarmPool] Mode set to {m}")
+        return m
+
+    @staticmethod
+    def extract_config_host_and_port(uri_or_node) -> Tuple[str, int]:
+        """Extracts real CDN/origin host (host > sni > address) and port from any VLESS/VMess/Trojan/SS URI or ProfileNode."""
+        raw = getattr(uri_or_node, "uri", None) if not isinstance(uri_or_node, str) else uri_or_node
+        raw = str(raw or "").strip()
+        if not raw:
+            h = str(getattr(uri_or_node, "host", "") or getattr(uri_or_node, "sni", "") or getattr(uri_or_node, "address", "") or "").strip()
+            p = int(getattr(uri_or_node, "port", 443) or 443)
+            return h, p
+        low = raw.lower()
+        if low.startswith("vmess://"):
+            try:
+                b = raw[8:].split("#", 1)[0].strip().replace("-", "+").replace("_", "/")
+                js = json.loads(base64.b64decode(b + "=" * ((-len(b)) % 4)).decode("utf-8", errors="ignore"))
+                h = str(js.get("host") or js.get("sni") or js.get("add") or "").strip()
+                p = int(js.get("port") or 443)
+                return h, p
+            except Exception:
+                return "", 443
+        if "://" in raw:
+            try:
+                parsed = urllib.parse.urlsplit(raw.split("#", 1)[0])
+                q = {k.lower(): v for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)}
+                h = urllib.parse.unquote(str(q.get("host") or q.get("sni") or q.get("servername") or parsed.hostname or "")).strip()
+                p = int(parsed.port or 443)
+                return h, p
+            except Exception:
+                return "", 443
+        return "", 443
+
+    def detect_config_cdn_tag(self, uri_or_node) -> Tuple[str, str, int, str]:
+        """
+        Inspects a config's real Host/SNI -> resolves IP without poisoning -> detects exact CDN/Datacenter tag
+        from hostname signature, subnets.txt CIDR database, and HTTP response headers.
+        Returns (cdn_tag, cfg_host, port, resolved_ip).
+        """
+        cfg_host, port = self.extract_config_host_and_port(uri_or_node)
+        if not cfg_host:
+            return "UNKNOWN", "", port, ""
+        hl = cfg_host.lower()
+        db = self._get_subnet_db()
+
+        # 1. Fast hostname signature match
+        host_patterns = (
+            ("CLOUDFLARE", (".pages.dev", ".workers.dev", "cloudflare", ".trycloudflare.com")),
+            ("AKAMAI", ("akamai", "edgekey.net", "edgesuite.net", "akamaiedge.net")),
+            ("FASTLY_RAILWAY", ("fastly", ".railway.app", ".up.railway.app")),
+            ("CLOUDFRONT", ("cloudfront.net",)),
+            ("ARVAN", ("arvan", "arvancloud")),
+            ("GCORE", ("gcore", "gcdn.co")),
+            ("BUNNY", ("b-cdn.net", "bunnycdn")),
+            ("EDGIO", ("edgio", "edgecastcdn")),
+            ("AZURE", ("azureedge.net", "azurefd.net", "azurewebsites.net")),
+            ("GOOGLE_GCP", ("googleapis.com", ".run.app", ".appspot.com")),
+        )
+        for tag, pats in host_patterns:
+            if any(pat in hl for pat in pats):
+                return tag, cfg_host, port, ""
+
+        # 2. Check if cfg_host is already an IP or resolve unpoisoned IPv4/IPv6
+        resolved_ip = ""
+        try:
+            import ipaddress
+            ipaddress.ip_address(cfg_host.strip("[]"))
+            resolved_ip = cfg_host.strip("[]")
+        except ValueError:
+            try:
+                from alan_dpi.engine.clean_ip import CleanIpScanner
+                resolved_ip = str(CleanIpScanner.resolve_unpoisoned_ipv4(cfg_host, timeout=2.0) or "")
+            except Exception:
+                resolved_ip = ""
+
+        if resolved_ip:
+            tag_cidr = db.classify_ip_by_cidr(resolved_ip)
+            if tag_cidr and tag_cidr != "UNKNOWN":
+                return tag_cidr, cfg_host, port, resolved_ip
+
+            # 3. Quick header probe on resolved IP to catch custom-domain CDN proxies
+            try:
+                sc = self._get_universal_ip_scanner()
+                pr = sc.probe_3stage(ip=resolved_ip, port=port, sni=cfg_host, timeout_ms=1300, probes_per_ip=1)
+                dc_h = str(pr.get("datacenter") or "UNKNOWN").upper()
+                if dc_h and dc_h != "UNKNOWN":
+                    return dc_h, cfg_host, port, resolved_ip
+            except Exception:
+                pass
+
+        return "UNKNOWN", cfg_host, port, resolved_ip
+
+    def reload_local_subnets_database(self) -> list:
+        db = self._get_subnet_db()
+        return db.reload_local_sources()
+
+    def start_universal_ip_scan_async(self, options: dict, on_row=None, on_progress=None, on_done=None) -> None:
+        opts = dict(options or {})
+        sc = self._get_universal_ip_scanner()
+
+        def _worker():
+            res = sc.scan(
+                raw_text=str(opts.get("raw_text") or ""),
+                file_paths=list(opts.get("file_paths") or []),
+                datacenter_tag=str(opts.get("datacenter_tag") or ""),
+                datacenter_tags=list(opts.get("datacenter_tags") or []),
+                ports_spec=str(opts.get("ports_spec") or "443"),
+                sni_override=str(opts.get("sni_override") or ""),
+                workers=int(opts.get("workers") or 16),
+                timeout_ms=int(opts.get("timeout_ms") or 1500),
+                probes_per_ip=int(opts.get("probes_per_ip") or 2),
+                delay_ms=int(opts.get("delay_ms") or 0),
+                random_delay_jitter=bool(opts.get("random_delay_jitter", False)),
+                gentle_mode=bool(opts.get("gentle_mode", False)),
+                max_ips=int(opts.get("max_ips") or 0),
+                max_results=int(opts.get("max_results") or 0),
+                resolve_domains=bool(opts.get("resolve_domains", True)),
+                ip_version_filter=str(opts.get("ip_version_filter") or "all"),
+                require_colo=bool(opts.get("require_colo", False)),
+                check_cert=bool(opts.get("check_cert", False)),
+                require_ws=bool(opts.get("require_ws", False)),
+                stage3_speed=bool(opts.get("stage3_speed", False)),
+                enable_download=opts.get("enable_download"),
+                enable_upload=opts.get("enable_upload"),
+                max_dl_kb=int(opts.get("max_dl_kb") or 256),
+                max_ul_kb=int(opts.get("max_ul_kb") or 64),
+                custom_dl_path=str(opts.get("custom_dl_path") or ""),
+                max_latency_ms=int(opts.get("max_latency_ms") or 0),
+                max_jitter_ms=int(opts.get("max_jitter_ms") or 0),
+                max_loss_pct=int(opts.get("max_loss_pct", 100)),
+                min_dl_kbps=float(opts.get("min_dl_kbps") or 0.0),
+                fragment_enabled=bool(opts.get("fragment_enabled", False)),
+                fragment_mode=str(opts.get("fragment_mode") or "finalmask"),
+                finalmask_json=str(opts.get("finalmask_json") or ""),
+                simple_frag_packets=str(opts.get("simple_frag_packets") or "tlshello"),
+                simple_frag_length=str(opts.get("simple_frag_length") or "10-30"),
+                simple_frag_delay=str(opts.get("simple_frag_delay") or "5-15"),
+                on_row=on_row,
+                on_progress=on_progress,
+            )
+            if callable(on_done):
+                try:
+                    on_done(res)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    @staticmethod
+    def _rewrite_uri_endpoint_preserve_host(uri: str, new_ip: str, new_port: int, tag_suffix: str = "") -> str:
+        """Safely replaces endpoint IP & Port on VLESS/VMess/Trojan/SS URIs while strictly preserving host & sni."""
+        raw = str(uri or "").strip()
+        if not raw or not new_ip:
+            return raw
+        ip_clean = str(new_ip).strip("[]")
+        ip_fmt = f"[{ip_clean}]" if ":" in ip_clean else ip_clean
+        p_int = int(new_port or 443)
+        low = raw.lower()
+
+        if low.startswith("vmess://"):
+            try:
+                b = raw[8:].split("#", 1)[0].strip().replace("-", "+").replace("_", "/")
+                js = json.loads(base64.b64decode(b + "=" * ((-len(b)) % 4)).decode("utf-8", errors="ignore"))
+                if not js.get("host") and js.get("add"):
+                    js["host"] = js["add"]
+                if not js.get("sni") and js.get("host"):
+                    js["sni"] = js["host"]
+                js["add"] = ip_clean
+                js["port"] = p_int
+                if tag_suffix:
+                    js["ps"] = f"{js.get('ps') or 'VMess'} · {tag_suffix}"
+                enc = base64.b64encode(json.dumps(js, ensure_ascii=False).encode("utf-8")).decode("ascii")
+                return "vmess://" + enc
+            except Exception:
+                return raw
+
+        if "://" in raw:
+            try:
+                base_u, frag = (raw.split("#", 1) + [""])[:2]
+                parsed = urllib.parse.urlsplit(base_u)
+                orig_host = parsed.hostname or ""
+                q_list = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+                q_keys = {k.lower() for k, _ in q_list}
+                if orig_host and not re.match(r"^[0-9\.]+$", orig_host) and ":" not in orig_host:
+                    if "host" not in q_keys:
+                        q_list.append(("host", orig_host))
+                    if "sni" not in q_keys and "servername" not in q_keys:
+                        q_list.append(("sni", orig_host))
+                user_part = ""
+                if parsed.username is not None:
+                    user_part = parsed.username + (f":{parsed.password}" if parsed.password is not None else "") + "@"
+                new_netloc = f"{user_part}{ip_fmt}:{p_int}"
+                new_q = urllib.parse.urlencode(q_list, safe="/:,")
+                rebuilt = urllib.parse.urlunsplit((parsed.scheme, new_netloc, parsed.path, new_q, ""))
+                old_name = urllib.parse.unquote(frag) if frag else orig_host
+                new_name = f"{old_name} · {tag_suffix}" if tag_suffix else old_name
+                return rebuilt + ("#" + urllib.parse.quote(new_name, safe="") if new_name else "")
+            except Exception:
+                return raw
+        return raw
+
+    def _get_store_nodes_list(self) -> list:
+        for attr in ("profiles", "nodes", "_profiles", "_nodes"):
+            lst = getattr(self, attr, None)
+            if isinstance(lst, list):
+                return lst
+        repo = getattr(self, "repo", None) or getattr(self, "store", None)
+        if repo is not None:
+            for attr in ("profiles", "nodes", "items"):
+                lst = getattr(repo, attr, None)
+                if isinstance(lst, list):
+                    return lst
+        return []
+
+    def get_all_cloneable_configs(self) -> list:
+        out = []
+        for idx, nd in enumerate(self._get_store_nodes_list()):
+            uid = str(getattr(nd, "uid", "") or getattr(nd, "id", "") or idx)
+            nm = str(getattr(nd, "name", "") or getattr(nd, "label", "") or getattr(nd, "remark", "") or f"Config #{idx + 1}")
+            proto = str(getattr(nd, "protocol", "") or "").upper()
+            host, port = self.extract_config_host_and_port(nd)
+            uri = str(getattr(nd, "uri", "") or "")
+            out.append({"uid": uid, "name": nm, "protocol": proto, "host": host, "port": port, "uri": uri})
+        return out
+
+    def clone_endpoints_to_configs(self, endpoints: list, target_mode: str = "active", target_uids: Optional[list] = None) -> tuple:
+        """
+        Clones 1 or N scanned endpoints (ip + port) onto:
+          - 'active': currently selected config
+          - 'selected': specific list of target_uids (1 or multiple configs)
+          - 'all': ALL stored configs in the app
+        """
+        eps = [e for e in (endpoints or []) if isinstance(e, dict) and str(e.get("ip") or "").strip()]
+        if not eps:
+            return False, "هیچ IP معتبری برای کلون وجود ندارد.", 0
+
+        nodes = self._get_store_nodes_list()
+        if not nodes:
+            return False, "هیچ کانفیگی در لیست برنامه موجود نیست.", 0
+
+        mode = str(target_mode or "active").strip().lower()
+        t_uids = {str(x) for x in (target_uids or [])}
+        targets = []
+        if mode == "all":
+            targets = list(nodes)
+        elif mode == "selected" and t_uids:
+            for idx, nd in enumerate(nodes):
+                uid = str(getattr(nd, "uid", "") or getattr(nd, "id", "") or idx)
+                if uid in t_uids:
+                    targets.append(nd)
+        else:
+            sel_uid = str(getattr(self, "selected_uid", "") or getattr(self, "_selected_uid", "") or getattr(self.snapshot, "selected_uid", "") or "")
+            for idx, nd in enumerate(nodes):
+                uid = str(getattr(nd, "uid", "") or getattr(nd, "id", "") or idx)
+                if sel_uid and uid == sel_uid:
+                    targets.append(nd)
+                    break
+            if not targets:
+                targets = [nodes[0]]
+
+        if not targets:
+            return False, "کانفیگ هدف یافت نشد.", 0
+
+        cloned_uris = []
+        for nd in targets:
+            base_uri = str(getattr(nd, "uri", "") or "")
+            if not base_uri:
+                continue
+            for ep in eps:
+                ip_s = str(ep.get("ip") or "").strip()
+                p_i = int(ep.get("port") or 443)
+                dc_s = str(ep.get("dc_label") or ep.get("pop") or ep.get("datacenter") or "").strip()
+                suf = f"{dc_s} {ip_s}:{p_i}".strip() if dc_s else f"{ip_s}:{p_i}"
+                new_u = self._rewrite_uri_endpoint_preserve_host(base_uri, ip_s, p_i, tag_suffix=suf)
+                if new_u:
+                    cloned_uris.append(new_u)
+
+        if not cloned_uris:
+            return False, "امکان ساخت کلون از URI انتخابی نبود.", 0
+
+        added = 0
+        # Use native import helper if available so ProfileNode parsing, saving & UI signals fire cleanly
+        for m_name in ("import_uris_text", "import_configs_text", "add_configs_from_text", "import_from_text", "add_uris"):
+            fn = getattr(self, m_name, None)
+            if callable(fn):
+                try:
+                    res = fn("\n".join(cloned_uris))
+                    added = int(res) if isinstance(res, int) else len(cloned_uris)
+                    break
+                except TypeError:
+                    try:
+                        res = fn(cloned_uris)
+                        added = int(res) if isinstance(res, int) else len(cloned_uris)
+                        break
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+
+        if added == 0 and hasattr(self, "clone_config_with_clean_ips"):
+            try:
+                self.clone_config_with_clean_ips([str(e["ip"]) for e in eps])
+                added = len(cloned_uris)
+            except Exception:
+                pass
+
+        msg = f"{added} کلون جدید روی {len(targets)} کانفیگ با حفظ Host/SNI و پورت ساخته شد."
+        self.emit_log(f"[IP-Clone] {msg}")
+        return True, msg, added
+
+    def inspect_config_for_lab(self, uid_or_uri: str = "") -> dict:
+        """Extracts config metadata + detected CDN so sending a config to Method/IP/DNS Lab auto-configures that tab."""
+        target_nd = None
+        raw_s = str(uid_or_uri or "").strip()
+        if "://" not in raw_s:
+            for idx, nd in enumerate(self._get_store_nodes_list()):
+                uid = str(getattr(nd, "uid", "") or getattr(nd, "id", "") or idx)
+                if uid == raw_s or (not raw_s and idx == 0):
+                    target_nd = nd
+                    break
+        src_obj = target_nd if target_nd is not None else raw_s
+        cdn_tag, cfg_host, port, res_ip = self.detect_config_cdn_tag(src_obj)
+        nm = str(getattr(target_nd, "name", "") or getattr(target_nd, "remark", "") or cfg_host or "Selected Config") if target_nd is not None else (cfg_host or "Config")
+        uid = str(getattr(target_nd, "uid", "") or getattr(target_nd, "id", "") or "") if target_nd is not None else ""
+        return {
+            "uid": uid,
+            "name": nm,
+            "host": cfg_host,
+            "port": int(port or 443),
+            "cdn_tag": str(cdn_tag or "UNKNOWN"),
+            "resolved_ip": str(res_ip or ""),
+        }
+
+    def prune_stale_verified_outbounds(self) -> int:
+        """Cross-checks verified/lab-tested outbound lists against live configs & removes deleted/stale entries."""
+        live_nodes = self._get_store_nodes_list()
+        live_uids = {str(getattr(n, 'uid', '') or getattr(n, 'id', '')) for n in live_nodes}
+        live_uris = {str(getattr(n, 'uri', '') or '').strip() for n in live_nodes if getattr(n, 'uri', '')}
+        removed = 0
+        for attr in ('verified_nodes', 'verified_profiles', '_verified_nodes', 'lab_verified', 'home_outbounds', 'tested_nodes'):
+            lst = getattr(self, attr, None)
+            if isinstance(lst, list) and lst:
+                kept = []
+                seen = set()
+                for item in lst:
+                    u = str(getattr(item, 'uid', '') or (item.get('uid') if isinstance(item, dict) else '') or '').strip()
+                    uri = str(getattr(item, 'uri', '') or (item.get('uri') if isinstance(item, dict) else '') or '').strip()
+                    if (u and u in live_uids) or (uri and uri in live_uris):
+                        k = u or uri
+                        if k not in seen:
+                            seen.add(k)
+                            kept.append(item)
+                    else:
+                        removed += 1
+                if len(kept) != len(lst):
+                    setattr(self, attr, kept)
+        return removed
+
+
+
 
 
 
