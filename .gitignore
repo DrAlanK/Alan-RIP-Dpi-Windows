@@ -26,3 +26,5 @@ push_to_github.py
 bin/*.exe
 bin/*.dll
 bin/*.dat
+
+!Alan-RIP-Dpi.spec
