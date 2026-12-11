@@ -3,7 +3,7 @@
   <h1>Alan-RIP-Dpi (Windows Desktop) — v1.7.0</h1>
   <p><b>Adaptive Anti-DPI Engine, Carrier Memory, WarmSocketPool & Multi-Path Racing, XHTTP v26, Universal Multi-Port IP Scanner, Super DNS Lab & Xray Routing Client for Windows</b></p>
   <p>
-    <a href="https://github.com/DrAlanK/Alan-RIP-Dpi-Windows/releases/latest">Download Latest Release (v1.7.0)</a>
+    <a href="https://github.com/DrAlanK/Alan-RIP-Dpi-Windows/releases/latest">Download Latest Release (v1.8.0)</a>
     ·
     <a href="https://github.com/DrAlanK/Alan-RIP-Dpi-Android">Android Version (Alan-RIP-Dpi-Android)</a>
     ·
