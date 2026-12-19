@@ -8,7 +8,7 @@ import socket
 import subprocess
 import threading
 try:
-    threading.stack_size(131072)
+    threading.stack_size(524288)
 except Exception:
     pass
 import time
@@ -134,6 +134,30 @@ class FullDuplexMutatorBridge:
             "ForEach-Object { (Get-NetIPAddress -InterfaceIndex $_.InterfaceIndex -AddressFamily IPv4).IPAddress }"
         )
         try:
+            # Fast route print check before falling back to heavy powershell.exe
+            ip_cand = ""
+            try:
+                rp = subprocess.run(
+                    ["route", "print", "0.0.0.0"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=2.0,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+                for rln in (rp.stdout or "").splitlines():
+                    parts = rln.split()
+                    if len(parts) >= 4 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0":
+                        cand = parts[3].strip()
+                        if cand and not cand.startswith(("127.", "198.18.")):
+                            ip_cand = cand
+                            break
+            except Exception:
+                pass
+            if ip_cand:
+                with self._lock:
+                    self._physical_bind_ip = ip_cand
+                return
             res = subprocess.run(
                 ["powershell", "-NoProfile", "-Command", ps_cmd],
                 stdout=subprocess.PIPE,
@@ -161,10 +185,13 @@ class FullDuplexMutatorBridge:
         jitter_bytes: int = 20,
         raw_passthrough: bool = False,
         flush_existing_pool: bool = False,
+        preserve_single_tls_record: bool = False,
     ):
-        if hasattr(self, '_warm_pool'): self._warm_pool.clear()
         clean_host = (remote_host or "").strip()
         with self._lock:
+            if hasattr(self, '_warm_pool'):
+                self._warm_pool.clear()
+            self.preserve_single_tls_record = bool(preserve_single_tls_record)
             host_changed = clean_host and (clean_host != self.remote_host)
             self.remote_host = clean_host
             self.remote_port = int(remote_port)
@@ -233,6 +260,7 @@ class FullDuplexMutatorBridge:
             except Exception:
                 if not self.running:
                     break
+                time.sleep(0.05)
 
     @classmethod
     def _tune_socket(cls, sock: socket.socket, is_remote: bool = False):
@@ -270,10 +298,15 @@ class FullDuplexMutatorBridge:
             self._race_alt_ips = [str(x).strip() for x in alt_ips if str(x).strip()][:3]
         if not self._warm_pool_enabled:
             self._warm_pool.stop()
-        elif getattr(self, 'remote_host', '') and int(getattr(self, 'remote_port', 0) or 0) > 0:
-            self._warm_pool.configure(
-                self.remote_host, int(self.remote_port),
-                bind_ip=getattr(self, 'physical_bind_ip', '') or '',
+        else:
+            with self._lock:
+                _rh = self.remote_host
+                _rp = int(self.remote_port or 0)
+                _bip = self._physical_bind_ip or ''
+            if _rh and _rp > 0:
+                self._warm_pool.configure(
+                    _rh, _rp,
+                    bind_ip=_bip,
                 tune_fn=getattr(self, '_tune_socket', None),
                 enabled=True,
             )
@@ -296,7 +329,7 @@ class FullDuplexMutatorBridge:
         self._ensure_v170_dial_engines()
         r_host = str(getattr(self, 'remote_host', '') or '').strip()
         r_port = int(getattr(self, 'remote_port', 0) or 0)
-        bind_ip = str(getattr(self, 'physical_bind_ip', '') or '').strip()
+        bind_ip = str(self._physical_bind_ip or '').strip()
         tune_fn = getattr(self, '_tune_socket', None)
         if self._warm_pool_enabled and r_host and r_port > 0:
             warm_s = self._warm_pool.acquire(r_host, r_port)
@@ -339,7 +372,7 @@ class FullDuplexMutatorBridge:
             _vmode = getattr(_v, 'hybrid_mode', '') or getattr(_v, 'family', '')
             if hasattr(self, '_log'):
                 self._log(f'[Mutator-Net] Upstream TCP connected in {_d_ms}ms -> {self.remote_host}:{self.remote_port} | Vector={_vid} ({_vmode})')
-        remote.settimeout(None)
+        remote.settimeout(180.0)
         try:
             if hasattr(socket, 'TCP_MAXSEG'):
                 remote.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, BRIDGE_TUNING["mss"] or 1220)
@@ -471,6 +504,7 @@ class FullDuplexMutatorBridge:
             stride = self.custom_stride
             jitter = self.jitter_bytes
             passthrough = self.raw_passthrough
+            preserve_tls = getattr(self, "preserve_single_tls_record", False)
             bind_ip = self._physical_bind_ip
             my_gen = self._generation
 
@@ -527,6 +561,7 @@ class FullDuplexMutatorBridge:
                         flight_index=flight,
                         custom_stride=stride,
                         jitter_bytes=jitter,
+                        preserve_single_tls_record=preserve_tls,
                     )
                 else:
                     fastpath_unlocked = self._transmit_uplink_stream(
@@ -557,17 +592,20 @@ class FullDuplexMutatorBridge:
                         pass
 
     def _pipe_remote_to_client(self, remote_sock: socket.socket, client_sock: socket.socket):
+        buf = _RELAY_BUF_POOL.acquire()
+        view = memoryview(buf)
         try:
             while self.running:
-                chunk = remote_sock.recv(self.RECV_BUFFER)
-                if not chunk:
+                n = remote_sock.recv_into(view)
+                if n <= 0:
                     break
                 with self._lock:
-                    self.rx_bytes_total += len(chunk)
-                client_sock.sendall(chunk)
+                    self.rx_bytes_total += n
+                client_sock.sendall(view[:n])
         except Exception:
             pass
         finally:
+            _RELAY_BUF_POOL.release(buf)
             try:
                 client_sock.shutdown(socket.SHUT_WR)
             except Exception:

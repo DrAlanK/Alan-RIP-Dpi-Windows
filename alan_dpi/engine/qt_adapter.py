@@ -41,7 +41,7 @@ class AlanQtBackendController(QObject):
         super().__init__(parent)
         self._ui_queue: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()
         self._ui_pump = QTimer(self)
-        self._ui_pump.setInterval(100)
+        self._ui_pump.setInterval(250)
         self._ui_pump.timeout.connect(self._drain_ui_queue)
         self._ui_pump.start()
 
@@ -66,6 +66,12 @@ class AlanQtBackendController(QObject):
         self._ui_queue.put((sig, args))
 
     def _drain_ui_queue(self):
+        if self._ui_queue.empty():
+            if self._ui_pump.interval() < 500:
+                self._ui_pump.setInterval(500)
+            return
+        if self._ui_pump.interval() != 80:
+            self._ui_pump.setInterval(80)
         for _ in range(80):
             try:
                 sig, args = self._ui_queue.get_nowait()

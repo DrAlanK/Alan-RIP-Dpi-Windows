@@ -8,6 +8,7 @@ import json
 import os
 import re
 import socket
+import sys
 import subprocess
 import tempfile
 import time
@@ -409,11 +410,68 @@ def _parse_rule_tokens(raw_text: str):
     return domains, ips
 
 
+def _candidate_runtime_roots() -> List[str]:
+    roots: List[str] = []
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        roots.append(exe_dir)
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            roots.append(os.path.abspath(meipass))
+    dev_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    roots.append(dev_root)
+    cwd = os.path.abspath(os.getcwd())
+    if cwd not in roots:
+        roots.append(cwd)
+    dedup: List[str] = []
+    for r in roots:
+        if r and r not in dedup:
+            dedup.append(r)
+    return dedup
+
+
+def resolve_xray_binary(core_dir: str) -> Tuple[str, List[str]]:
+    """
+    Resolves xray.exe across core/, bin/, PyInstaller _MEIPASS, sys.executable dir, and PATH.
+    Fixes mismatch where release.yml + Alan-RIP-Dpi.spec bundle into bin/ while engine reads core/.
+    """
+    import shutil as _shutil
+
+    bin_name = "xray.exe" if os.name == "nt" else "xray"
+    cand_dirs: List[str] = []
+    if core_dir:
+        cand_dirs.append(os.path.abspath(core_dir))
+        parent = os.path.dirname(os.path.abspath(core_dir))
+        for sib in ("bin", "core"):
+            cand_dirs.append(os.path.join(parent, sib))
+    for root in _candidate_runtime_roots():
+        for sub in ("core", "bin", "."):
+            cand_dirs.append(os.path.join(root, sub))
+
+    checked: List[str] = []
+    seen: set[str] = set()
+    for d in cand_dirs:
+        norm_d = os.path.normcase(os.path.abspath(d))
+        if norm_d in seen:
+            continue
+        seen.add(norm_d)
+        p = os.path.join(d, bin_name)
+        checked.append(p)
+        if os.path.isfile(p):
+            return p, checked
+
+    which_p = _shutil.which(bin_name) or _shutil.which("xray")
+    if which_p and os.path.isfile(which_p):
+        return which_p, checked
+
+    return os.path.join(core_dir or ".", bin_name), checked
+
+
 def _has_geo_dat(filename: str) -> bool:
-    base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    for sub in ("core", "bin", "."):
-        if os.path.isfile(os.path.join(base, sub, filename)):
-            return True
+    for root in _candidate_runtime_roots():
+        for sub in ("core", "bin", "."):
+            if os.path.isfile(os.path.join(root, sub, filename)):
+                return True
     return False
 
 
@@ -567,7 +625,7 @@ def _apply_pro_network_settings(cfg: dict) -> dict:
         sockopt = st.setdefault("sockopt", {})
         if bool(getattr(s, "tcp_fast_open", False)):
             sockopt["tcpFastOpen"] = True
-        ka = max(0, min(300, int(getattr(s, "tcp_keepalive_sec", 30) or 0)))
+        ka = max(0, min(300, int(getattr(s, "tcp_keepalive_sec", 0) or 0)))
         if ka > 0:
             sockopt["tcpKeepAliveInterval"] = ka
         if bool(getattr(s, "tcp_nodelay_enabled", True)):
@@ -1071,6 +1129,7 @@ class UriConfigCodec:
             "flow": "",
             "pbk": "",
             "sid": "",
+            "spx": "/",
             "scy": "auto",
             "preferred_vector_id": preferred_vec or "AUTO",
             "raw_uri": clean_uri,
@@ -1170,6 +1229,7 @@ class UriConfigCodec:
             "flow": q.get("flow") or "",
             "pbk": q.get("pbk") or "",
             "sid": q.get("sid") or "",
+            "spx": q.get("spx") or "/",
             "scy": q.get("encryption") or "none",
         })
         return base
@@ -1256,6 +1316,8 @@ class UriConfigCodec:
                     params["pbk"] = str(fields["pbk"])
                 if fields.get("sid"):
                     params["sid"] = str(fields["sid"])
+                if fields.get("spx"):
+                    params["spx"] = str(fields["spx"])
 
         q_str = urllib.parse.urlencode(params)
         return f"{proto}://{urllib.parse.quote(secret)}@{addr}:{port}?{q_str}#{urllib.parse.quote(name)}"
@@ -1424,11 +1486,13 @@ class UriConfigCodec:
             }
 
         raw_fp_pref = (settings.fingerprint or "custom_poly").strip().lower()
-        if raw_fp_pref in ("custom_poly", "custom", "polymorphic", "auto"):
-            if ed["security"] == "reality":
-                fp = random.choice(("safari", "ios", "edge"))
-            else:
-                fp = random.choice(("random", "safari", "ios", "edge", "qq"))
+        if ed["security"] == "reality":
+            # Android v2.8.0: preserve server URI fingerprint for REALITY; default to chrome if absent
+            fp = (ed.get("fingerprint") or "").strip().lower() or (
+                "chrome" if raw_fp_pref in ("", "custom_poly", "custom", "polymorphic", "auto", "random") else raw_fp_pref
+            )
+        elif raw_fp_pref in ("custom_poly", "custom", "polymorphic", "auto"):
+            fp = random.choice(("random", "safari", "ios", "edge", "qq"))
         else:
             fp = raw_fp_pref or ed["fingerprint"] or "random"
         alpn_raw = settings.alpn_override if (settings.alpn_override and settings.alpn_override != "auto") else ed["alpn"]
@@ -1447,12 +1511,13 @@ class UriConfigCodec:
                 tls_cfg["allowInsecure"] = True
             stream["tlsSettings"] = tls_cfg
         elif ed["security"] == "reality":
+            # Android v2.8.0: preserve spiderX, clean shortId/publicKey/serverName
             stream["realitySettings"] = {
-                "serverName": ed["sni"] or ed["address"],
+                "serverName": str(ed.get("sni") or ed.get("address") or "").strip(),
                 "fingerprint": fp,
-                "publicKey": ed["pbk"],
-                "shortId": ed["sid"],
-                "spiderX": "/",
+                "publicKey": str(ed.get("pbk") or "").strip(),
+                "shortId": str(ed.get("sid") or "").strip(),
+                "spiderX": str(ed.get("spx") or "/").strip() or "/",
             }
 
         sockopt: dict = {"tcpNoDelay": True}
@@ -1534,16 +1599,24 @@ class XrayProcessDriver:
         with open(cfg_path, "w", encoding="utf-8") as fh:
             _xray_json_dump(cfg, fh, indent=2, ensure_ascii=False)
 
-        xray_bin = os.path.join(self.core_dir, "xray.exe" if os.name == "nt" else "xray")
+        xray_bin, _checked = resolve_xray_binary(self.core_dir)
+        if not os.path.isfile(xray_bin):
+            raise FileNotFoundError(
+                f"Xray binary missing (checked: {', '.join(_checked[:4])}). "
+                "Check antivirus quarantine or reinstall Alan-RIP-Dpi."
+            )
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         proc = subprocess.Popen(
             [xray_bin, "run", "-c", cfg_path],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            cwd=self.core_dir,
+            cwd=os.path.dirname(xray_bin),
+            env=_low_mem_xray_env(),
             creationflags=flags,
         )
+        _pump_xray_process_logs(proc)
+        self._custom_socks_cfg_file = cfg_path
         self._custom_wg_proc = proc
         self.active_socks_port = socks_port
         self.active_http_port = http_port
@@ -1585,8 +1658,8 @@ class XrayProcessDriver:
 
     @property
     def xray_exe_path(self) -> str:
-        name = "xray.exe" if os.name == "nt" else "xray"
-        return os.path.join(self.core_dir, name)
+        resolved, _ = resolve_xray_binary(self.core_dir)
+        return resolved
 
     def _detect_xray_major_version(self) -> int:
         if XrayProcessDriver._cached_major_ver is not None:
@@ -1634,8 +1707,8 @@ class XrayProcessDriver:
         return bool(self._native_tun_supported)
 
     def _build_routing_and_dns(self, settings: EngineSettings, physical_nic_alias: str = "") -> Tuple[dict, list, dict]:
-        has_geosite = os.path.exists(os.path.join(self.core_dir, "geosite.dat"))
-        has_geoip = os.path.exists(os.path.join(self.core_dir, "geoip.dat"))
+        has_geosite = _has_geo_dat("geosite.dat")  # routed
+        has_geoip = _has_geo_dat("geoip.dat")
 
         custom_direct = [x.strip() for x in (settings.custom_direct_domains or "").replace("\n", ",").split(",") if x.strip()]
         custom_proxy = [x.strip() for x in (settings.custom_proxy_domains or "").replace("\n", ",").split(",") if x.strip()]
@@ -1695,9 +1768,10 @@ class XrayProcessDriver:
         with open(log_path, "w", encoding="utf-8", errors="ignore") as log_fh:
             self.proc = subprocess.Popen(
                 [exe, "run", "-c", cfg_path],
-                cwd=self.core_dir,
+                cwd=os.path.dirname(exe) or self.core_dir,
                 stdout=log_fh,
                 stderr=subprocess.STDOUT,
+                env=_low_mem_xray_env(),
                 creationflags=flags,
             )
 
@@ -1723,7 +1797,16 @@ class XrayProcessDriver:
             finally:
                 s.close()
 
-        return True, ""
+        # Port never came up within timeout -> terminate zombie process instead of reporting success
+        try:
+            self.proc.terminate()
+            self.proc.wait(timeout=1.0)
+        except Exception:
+            try:
+                self.proc.kill()
+            except Exception:
+                pass
+        return False, f"Xray HTTP port {http_p} did not open within 3.5s"
 
     def ensure_running(
         self,
@@ -1739,10 +1822,12 @@ class XrayProcessDriver:
         if str(uri or "").strip().lower().startswith(("socks://", "socks5://", "socks4://")):
             return self._start_custom_protocol_xray(uri=uri, settings=settings, direct_remote_host=str(direct_remote_host or ""), direct_remote_port=int(direct_remote_port or 0))
         self._stop_custom_proc_if_any()
-        self._stop_custom_proc_if_any()
-        exe = self.xray_exe_path
-        if not os.path.exists(exe):
-            raise FileNotFoundError(f"Xray binary missing at {exe}")
+        exe, _checked = resolve_xray_binary(self.core_dir)
+        if not os.path.isfile(exe):
+            raise FileNotFoundError(
+                f"Xray binary missing at {exe} (checked: {', '.join(_checked[:4])}). "
+                "Possible antivirus quarantine or incomplete install — reinstall Alan-RIP-Dpi or restore xray.exe."
+            )
 
         self.stop()
 
@@ -1987,6 +2072,7 @@ class XrayProcessDriver:
                         custom_stride=settings.forward_stride_bytes,
                         jitter_bytes=settings.stride_jitter_bytes,
                         raw_passthrough=(is_direct or init_vec_id == "VEC-00"),
+                        preserve_single_tls_record=("security=reality" in uri_low or "pbk=" in uri_low),
                     )
                     br.start()
                     bridges.append(br)
@@ -2022,9 +2108,10 @@ class XrayProcessDriver:
                 flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
                 tmp_proc = subprocess.Popen(
                     [exe, "run", "-c", tmp_cfg_path],
-                    cwd=self.core_dir,
+                    cwd=os.path.dirname(exe) or self.core_dir,
                     stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    env=_low_mem_xray_env(),
                     creationflags=flags,
                 )
 
@@ -2175,7 +2262,7 @@ class XrayProcessDriver:
                     pass
             self.proc = None
 
-        for fpath in (self._temp_cfg_file, self._temp_log_file):
+        for fpath in (self._temp_cfg_file, self._temp_log_file, getattr(self, "_custom_socks_cfg_file", "")):
             if fpath and os.path.exists(fpath):
                 try:
                     os.remove(fpath)
@@ -2183,3 +2270,4 @@ class XrayProcessDriver:
                     pass
         self._temp_cfg_file = ""
         self._temp_log_file = ""
+        self._custom_socks_cfg_file = ""

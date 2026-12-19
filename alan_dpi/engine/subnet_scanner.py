@@ -159,7 +159,7 @@ class SubnetDatabase:
             px = f"http://127.0.0.1:{int(proxy_http_port)}"
             sess.proxies = {"http": px, "https": px}
         try:
-            r = sess.get(target_url, timeout=timeout, headers={"User-Agent": "Alan-RIP-Dpi/1.8.0"})
+            r = sess.get(target_url, timeout=timeout, headers={"User-Agent": "Alan-RIP-Dpi/1.9.0"})
             if r.status_code != 200 or len(r.text.strip()) < 15:
                 return False, f"HTTP {r.status_code}"
             sections, _labels, order = self.parse_tagged_subnets_text(r.text)

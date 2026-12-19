@@ -119,7 +119,8 @@ class WindowsProcessInspector:
             if rc != 0:
                 return -1, all_pids
 
-            num_entries = struct.unpack_from("<I", buf.raw, 0)[0]
+            mv = memoryview(buf)
+            num_entries = struct.unpack_from("<I", mv, 0)[0]
             row_cls = _MIB_TCPROW_OWNER_PID if family == AF_INET else _MIB_TCP6ROW_OWNER_PID
             row_size = ctypes.sizeof(row_cls)
             offset = 4
@@ -176,7 +177,9 @@ class WindowsProcessInspector:
             res = buf.value if kernel32.QueryFullProcessImageNameW(h_proc, 0, buf, ctypes.byref(sz)) else ""
             with cls._cache_lock:
                 if len(cls._pid_path_cache) > 512:
-                    cls._pid_path_cache.clear()
+                    _oldest = sorted(cls._pid_path_cache.items(), key=lambda kv: kv[1][0])[:256]
+                    for _k, _ in _oldest:
+                        cls._pid_path_cache.pop(_k, None)
                 cls._pid_path_cache[pid] = (now, res)
             return res
         finally:
@@ -444,6 +447,7 @@ class PerAppSplitGateway:
             except Exception:
                 if not self.running:
                     break
+                time.sleep(0.05)
 
     def _record_app_hit(self, proc_name: str, is_tunneled: bool):
         key = (proc_name or "unknown").lower()
@@ -477,7 +481,8 @@ class PerAppSplitGateway:
     def _dial_direct_bypass(self, host: str, port: int) -> socket.socket:
         with self._lock:
             bind_ip = self._physical_bind_ip
-        remote = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        _fam = socket.AF_INET6 if (":" in str(host or "") and not str(host or "").startswith("::ffff:")) else socket.AF_INET
+        remote = socket.socket(_fam, socket.SOCK_STREAM)
         remote.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         remote.settimeout(7.0)
         if bind_ip and (not _is_lan_or_local_host(host)):

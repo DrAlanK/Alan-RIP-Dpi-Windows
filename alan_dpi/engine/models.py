@@ -10,7 +10,7 @@ from typing import Dict, List, Tuple
 
 
 APP_NAME = "Alan-RIP-Dpi"
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.9.0"
 
 
 COUNTRY_METADATA: Dict[str, Tuple[str, str]] = {

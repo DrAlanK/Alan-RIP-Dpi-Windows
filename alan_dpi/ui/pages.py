@@ -5765,7 +5765,7 @@ class ProDnsScannerDialog(QDialog):
             QVBoxLayout,
             QWidget,
         )
-        self.setWindowTitle("اسکنر جامع DNS و آزمایشگاه متد دامنه‌ها (Alan-RIP-Dpi v1.8.0)")
+        self.setWindowTitle("اسکنر جامع DNS و آزمایشگاه متد دامنه‌ها (Alan-RIP-Dpi v1.9.0)")
         self.resize(920, 660)
         self._rows = list(initial_results or [])
         self._primary_dns = ""
@@ -6332,7 +6332,7 @@ class UniversalIpScannerDialog(QDialog):
             QTableWidgetItem,
             QVBoxLayout,
         )
-        self.setWindowTitle("اسکنر ۳مرحله‌ای IP تمیز و دیتاسنترها (Alan-RIP-Dpi v1.8.0)")
+        self.setWindowTitle("اسکنر ۳مرحله‌ای IP تمیز و دیتاسنترها (Alan-RIP-Dpi v1.9.0)")
         self.resize(960, 700)
         self._file_paths = []
         self._rows = []
@@ -7313,7 +7313,7 @@ def _attach_pro_network_settings_hub(page) -> None:
 
     # Top header + native SegmentedControl bar
     hdr_row = QHBoxLayout(); hdr_row.setSpacing(8)
-    hdr = QLabel(_bidi("مرکز تنظیمات یکپارچه Alan-RIP-Dpi v1.8.0"))
+    hdr = QLabel(_bidi("مرکز تنظیمات یکپارچه Alan-RIP-Dpi v1.9.0"))
     hdr.setStyleSheet("font-size: 15px; font-weight: 800; color: #F5D06B; background: transparent;")
     hdr_row.addWidget(hdr, 1)
     page.btn_preset_balanced = ActionPillButton("spark", _bidi("پروفایل تعادل"), variant=_NATIVE_GHOST_BTN)

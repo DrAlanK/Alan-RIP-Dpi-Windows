@@ -25,6 +25,7 @@ datas = []
 for rel_src, rel_dst in (
     ("assets", "assets"),
     ("bin", "bin"),
+    ("core", "core"),
     ("subnets.txt", "."),
     ("LICENSE", "."),
     ("NOTICE", "."),

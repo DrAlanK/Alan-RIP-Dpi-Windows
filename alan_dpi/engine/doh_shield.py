@@ -134,6 +134,32 @@ class DohWireCodec:
             return []
 
 
+_CACHED_DOH_SSL_STRICT: Optional[ssl.SSLContext] = None
+_CACHED_DOH_SSL_IP: Optional[ssl.SSLContext] = None
+_CACHED_DOH_SSL_LOCK = threading.Lock()
+
+
+def _get_cached_doh_ssl_ctx(verify: bool = True) -> ssl.SSLContext:
+    global _CACHED_DOH_SSL_STRICT, _CACHED_DOH_SSL_IP
+    if verify:
+        if _CACHED_DOH_SSL_STRICT is None:
+            with _CACHED_DOH_SSL_LOCK:
+                if _CACHED_DOH_SSL_STRICT is None:
+                    ctx = ssl.create_default_context()
+                    ctx.check_hostname = True
+                    ctx.verify_mode = ssl.CERT_REQUIRED
+                    _CACHED_DOH_SSL_STRICT = ctx
+        return _CACHED_DOH_SSL_STRICT
+    if _CACHED_DOH_SSL_IP is None:
+        with _CACHED_DOH_SSL_LOCK:
+            if _CACHED_DOH_SSL_IP is None:
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_REQUIRED
+                _CACHED_DOH_SSL_IP = ctx
+    return _CACHED_DOH_SSL_IP
+
+
 class DohAntiDpiTransport:
     @staticmethod
     def resolve_host_ip(host: str) -> str:
@@ -187,12 +213,16 @@ class DohAntiDpiTransport:
             raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             raw_sock.connect((target_ip, port))
 
-            ssl_ctx = ssl.create_default_context()
-            ssl_ctx.check_hostname = False
-            ssl_ctx.verify_mode = ssl.CERT_NONE
+            import ipaddress as _ipaddr
+            try:
+                _ipaddr.ip_address(host)
+                _is_ip = True
+            except ValueError:
+                _is_ip = False
+            ssl_ctx = _get_cached_doh_ssl_ctx(verify=not _is_ip)
             in_bio = ssl.MemoryBIO()
             out_bio = ssl.MemoryBIO()
-            sni_name = None if host[0].isdigit() else host
+            sni_name = None if _is_ip else host
             ssl_obj = ssl_ctx.wrap_bio(in_bio, out_bio, server_side=False, server_hostname=sni_name)
 
             first_flight = True
@@ -304,7 +334,9 @@ class DohVeilEngine:
         self._udp_sock: Optional[socket.socket] = None
         self._tcp_sock: Optional[socket.socket] = None
         self._modified_adapters: List[str] = []
-        self._dns_cache: Dict[Tuple[bytes, int], Tuple[float, bytes]] = {}
+        from collections import OrderedDict as _OD
+        self._dns_cache: "OrderedDict[Tuple[bytes, int], Tuple[float, bytes]]" = _OD()
+        self._saved_dns_servers: Dict[str, List[str]] = {}
         self._lock = threading.RLock()
 
     def _log(self, msg: str):
@@ -507,7 +539,17 @@ class DohVeilEngine:
         )
         if resp_wire and len(resp_wire) >= 12:
             with self._lock:
+                # TTL + LRU eviction (max 512 entries)
+                if len(self._dns_cache) >= 512:
+                    cutoff = now - 180.0
+                    stale = [k for k, v in self._dns_cache.items() if v[0] < cutoff]
+                    for k in stale:
+                        self._dns_cache.pop(k, None)
+                    while len(self._dns_cache) >= 512:
+                        self._dns_cache.popitem(last=False)
                 self._dns_cache[cache_key] = (now, resp_wire)
+                if hasattr(self._dns_cache, "move_to_end"):
+                    self._dns_cache.move_to_end(cache_key)
             return tx_id + resp_wire[2:]
         return None
 
@@ -525,6 +567,7 @@ class DohVeilEngine:
             except Exception:
                 if not self.veil_active:
                     break
+                time.sleep(0.05)
 
     def _handle_udp_dns_client(self, srv: socket.socket, data: bytes, addr):
         ans = self._resolve_dns_packet_via_doh(data)
@@ -587,6 +630,25 @@ class DohVeilEngine:
                 bind_ip = "1.1.1.1"
             self.veil_active = True
 
+        # Snapshot existing DNS servers before modifying so stop_system_doh_veil can restore them
+        if os.name == "nt":
+            try:
+                _snap_cmd = (
+                    "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.Name -notlike '*Alan*' -and $_.Name -notlike '*Loopback*' } | "
+                    "ForEach-Object { $s = (Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4).ServerAddresses -join ','; "
+                    "Write-Output \"$($_.ifIndex)|$s\" }"
+                )
+                _sp = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", _snap_cmd],
+                    capture_output=True, text=True, timeout=4.0, creationflags=subprocess.CREATE_NO_WINDOW
+                )
+                self._saved_dns_servers = {}
+                for _ln in (_sp.stdout or "").splitlines():
+                    if "|" in _ln:
+                        _idx, _addrs = _ln.split("|", 1)
+                        self._saved_dns_servers[_idx.strip()] = [a.strip() for a in _addrs.split(",") if a.strip()]
+            except Exception:
+                pass
         ps_set_dns = (
             "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.Name -notlike '*Alan*' -and $_.Name -notlike '*Loopback*' } | "
             f"ForEach-Object {{ Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses ('{bind_ip}','1.1.1.1') }}; "
@@ -609,11 +671,24 @@ class DohVeilEngine:
             self._udp_sock = None
 
         if os.name == "nt" and was_active:
-            ps_reset = (
-                "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.Name -notlike '*Alan*' } | "
-                "ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses }; "
-                "Clear-DnsClientCache"
-            )
+            saved = getattr(self, "_saved_dns_servers", {}) or {}
+            if saved:
+                cmds = []
+                for if_idx, addrs in saved.items():
+                    if addrs:
+                        addr_lit = ",".join(f"'{a}'" for a in addrs)
+                        cmds.append(f"Set-DnsClientServerAddress -InterfaceIndex {if_idx} -ServerAddresses @({addr_lit})")
+                    else:
+                        cmds.append(f"Set-DnsClientServerAddress -InterfaceIndex {if_idx} -ResetServerAddresses")
+                cmds.append("Clear-DnsClientCache")
+                ps_reset = "; ".join(cmds)
+                self._saved_dns_servers = {}
+            else:
+                ps_reset = (
+                    "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.Name -notlike '*Alan*' } | "
+                    "ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses }; "
+                    "Clear-DnsClientCache"
+                )
             self._run_Elevated_cmd(ps_reset)
-            self._log("[DoH Veil] Restored Windows network adapter DNS to automatic (DHCP).")
+            self._log("[DoH Veil] Restored previous Windows network adapter DNS settings.")
         return True, "تنظیمات DNS ویندوز به حالت خودکار (DHCP) بازگردانده شد."

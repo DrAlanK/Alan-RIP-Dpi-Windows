@@ -9,6 +9,21 @@ from typing import List, Optional, Tuple
 from alan_dpi.engine.models import BypassVector
 
 
+
+def is_reality_uri(uri: str) -> bool:
+    """Returns True when a URI uses Xray REALITY (matches Android v2.8.0)."""
+    u = str(uri or "").lower()
+    return ("security=reality" in u) or ("pbk=" in u)
+
+
+REALITY_VECTOR_PRIORITY = (
+    "VEC-26", "VEC-27", "VEC-24", "VEC-11", "VEC-17", "VEC-23",
+    "VEC-13", "VEC-20", "VEC-19", "VEC-21", "VEC-22", "VEC-25",
+    "VEC-28", "VEC-01", "VEC-02", "VEC-09", "VEC-14", "VEC-18",
+    "VEC-06", "VEC-07", "VEC-04", "VEC-05", "VEC-00",
+)
+
+
 class TlsByteMutator:
     @staticmethod
     def locate_sni(payload: bytes) -> Optional[Tuple[int, int, int, int]]:
@@ -243,6 +258,136 @@ class TlsByteMutator:
         except Exception:
             sock.sendall(segment)
 
+
+    @staticmethod
+    def _send_tcp_cut_segments(
+        sock: socket.socket,
+        buf: bytes,
+        cut_points: List[int],
+        delay_ms: float = 2.0,
+        jitter_max_ms: float = 1.0,
+    ) -> int:
+        n = len(buf)
+        cuts = sorted({int(c) for c in cut_points if 1 <= int(c) < n})
+        pos = 0
+        for cut in cuts:
+            if cut > pos:
+                sock.sendall(buf[pos:cut])
+                pos = cut
+                sleep_ms = delay_ms + (random.uniform(0.0, jitter_max_ms) if jitter_max_ms > 0 else 0.0)
+                if sleep_ms > 0:
+                    time.sleep(sleep_ms / 1000.0)
+        if pos < n:
+            sock.sendall(buf[pos:])
+        return n
+
+    @classmethod
+    def transmit_reality_tcp_bypass(
+        cls,
+        sock: socket.socket,
+        payload: bytes,
+        vec: BypassVector,
+        custom_stride: int = 400,
+        jitter_bytes: int = 20,
+    ) -> int:
+        """
+        REALITY-safe Anti-DPI Engine (ported from Android v2.8.0 TlsByteMutator.kt):
+        Preserves the single TLS 1.3 ClientHello record byte-for-byte (no TLS record splitting,
+        no preamble, no outerVersion rewrite, no OOB stream corruption) so xtls/reality SessionId
+        authentication succeeds while executing TCP-layer SNI segmentation.
+        """
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
+
+        total_len = len(payload)
+        if total_len < 16 or vec.family == "DIRECT":
+            sock.sendall(payload)
+            return total_len
+
+        sni_info = cls.locate_sni(payload)
+        if sni_info is not None:
+            sni_ext_pos, sni_start, sni_end, sni_dot = sni_info
+            if sni_start <= 9 or sni_end > total_len or sni_end <= sni_start:
+                sni_info = None
+        if sni_info is None:
+            sni_start = min(48, max(12, total_len // 3))
+            sni_end = min(sni_start + 24, max(sni_start + 2, total_len - 4))
+            sni_ext_pos = max(6, sni_start - 9)
+            sni_dot = (sni_start + sni_end) // 2
+        sni_mid = (sni_start + sni_end) // 2
+
+        # 1. Fragment family: PQ-SNI focused TCP micro-fragmentation
+        if vec.family == "FRAGMENT" and (vec.frag_slice_max or 0) > 0:
+            sni_end_bound = max(140, min(520, sni_end + 24, total_len))
+            s_min = max(3, min(32, int(vec.frag_slice_min or 5)))
+            s_max = max(s_min, min(48, int(vec.frag_slice_max or 16)))
+            d_min = max(0.0, min(2.0, float(vec.frag_delay_min_ms or 0)))
+            d_max = max(d_min, min(5.0, float(vec.frag_delay_max_ms or 2)))
+            pos = 0
+            while pos < sni_end_bound:
+                step = random.randint(s_min, s_max)
+                nxt = min(sni_end_bound, pos + step)
+                sock.sendall(payload[pos:nxt])
+                pos = nxt
+                if pos < sni_end_bound and d_max > 0:
+                    time.sleep(random.uniform(d_min, d_max) / 1000.0)
+            if sni_end_bound < total_len:
+                sock.sendall(payload[sni_end_bound:])
+            return total_len
+
+        # 2. Fast-Path NIC Offload (VEC-26)
+        if vec.hybrid_mode == "fastpath_nic_offload_bypass":
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+            except Exception:
+                pass
+            return cls._send_tcp_cut_segments(sock, payload, [5, sni_start, sni_mid, sni_end], delay_ms=2.0)
+
+        # 3. RFC Dot + KeyShare 4-segment TCP slice (VEC-27, VEC-24)
+        if vec.record_envelope == "rfc_dot_keyshare_4rec":
+            last_dot = sni_dot
+            for i in range(sni_start, sni_end):
+                if payload[i] == ord("."):
+                    last_dot = i
+            ks_pivot = cls.locate_keyshare_or_ext_pivot(payload, min(sni_end + 48, total_len - 16))
+            cuts = [sni_dot + 1, last_dot if last_dot > sni_dot + 1 else max(sni_start + 1, sni_end - 2), ks_pivot]
+            return cls._send_tcp_cut_segments(sock, payload, cuts, delay_ms=2.0)
+
+        # 4. SNI Dot 3-segment TCP slice (VEC-17)
+        if vec.record_envelope == "sni_dot_3rec":
+            return cls._send_tcp_cut_segments(sock, payload, [sni_dot, min(sni_dot + 3, total_len - 2)], delay_ms=3.0)
+
+        # 5. SNI Mid 2-segment TCP slice (VEC-19)
+        if vec.record_envelope == "sni_mid_2rec":
+            return cls._send_tcp_cut_segments(sock, payload, [sni_mid], delay_ms=3.0)
+
+        # 6. Fibonacci 7-segment TCP slice across SNI (VEC-20)
+        if vec.record_envelope == "fibonacci_7rec":
+            cuts = [sni_start, sni_start + 1, sni_start + 3, sni_start + 6, sni_start + 11, min(sni_end + 2, sni_start + 19)]
+            return cls._send_tcp_cut_segments(sock, payload, cuts, delay_ms=1.0)
+
+        # 7. Hybrid Pincer / Chameleon TCP slice
+        if vec.hybrid_mode in ("phantom_seam_oob", "sni_microcell_pincer", "chameleon_interleave"):
+            cuts = [sni_ext_pos, sni_start + 2, sni_mid, sni_mid + 3, sni_end]
+            return cls._send_tcp_cut_segments(sock, payload, cuts, delay_ms=2.0)
+
+        # 8. Cipher-Pivot / Mid-SNI / OOB-mapped fallback -> clean TCP multi-cut around SNI
+        jit = random.randint(-min(3, max(0, jitter_bytes)), min(3, max(0, jitter_bytes))) if jitter_bytes > 0 else 0
+        if vec.urgent_mode == "cipher_pivot":
+            cuts = [44, sni_start + 2, sni_mid, sni_end]
+        elif vec.urgent_mode == "mid_host" or vec.split_mode == "1pkt_midsni":
+            cuts = [max(sni_start + 1, min(sni_end - 1, sni_mid + jit)), sni_end + 4]
+        elif vec.urgent_mode == "sni_len":
+            cuts = [sni_ext_pos + 4, sni_start + 3, sni_mid, sni_end]
+        elif vec.urgent_mode == "dual":
+            cuts = [sni_ext_pos + 1, sni_mid, min(sni_end + 32, total_len - 4)]
+        else:
+            stride_step = custom_stride if 32 <= custom_stride <= 360 else 64
+            cuts = [sni_ext_pos + 1, sni_start + 2, sni_mid, min(sni_end + stride_step, total_len - 8)]
+        return cls._send_tcp_cut_segments(sock, payload, cuts, delay_ms=2.0)
+
     @classmethod
     def transmit_mutated_flight(
         cls,
@@ -252,12 +397,23 @@ class TlsByteMutator:
         flight_index: int = 1,
         custom_stride: int = 400,
         jitter_bytes: int = 20,
+        preserve_single_tls_record: bool = False,
     ):
         if not payload:
             return
 
         if vec.family == "DIRECT":
             sock.sendall(payload)
+            return
+
+        if preserve_single_tls_record and flight_index == 1:
+            cls.transmit_reality_tcp_bypass(
+                sock=sock,
+                payload=payload,
+                vec=vec,
+                custom_stride=custom_stride,
+                jitter_bytes=jitter_bytes,
+            )
             return
 
         if flight_index >= 2 and vec.hybrid_mode in ("multiflight_asymmetric_0x17", "anti_16kb_flow_stall"):
@@ -290,6 +446,23 @@ class TlsByteMutator:
                 sock.sendall(b"".join(frames))
                 return
 
+            # PQ-SniFrag (Android v2.8.0): for large ClientHellos (>700B), fragment only through SNI end
+            if flight_index == 1 and n > 700:
+                sni_info = cls.locate_sni(buf)
+                if sni_info is not None:
+                    sni_end_bound = max(160, min(520, sni_info[2] + 24, n))
+                    fd_max = min(d_max, 6)
+                    fd_min = min(d_min, fd_max)
+                    while pos < sni_end_bound:
+                        step = random.randint(s_min, s_max)
+                        nxt = min(sni_end_bound, pos + step)
+                        sock.sendall(buf[pos:nxt])
+                        pos = nxt
+                        if pos < sni_end_bound and fd_max > 0:
+                            time.sleep(random.uniform(fd_min, fd_max) / 1000.0)
+                    if sni_end_bound < n:
+                        sock.sendall(buf[sni_end_bound:])
+                    return
             while pos < n:
                 step = random.randint(s_min, s_max)
                 sock.sendall(buf[pos : pos + step])

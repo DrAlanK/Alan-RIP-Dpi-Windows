@@ -129,6 +129,10 @@ foreach ($d in @($DestCore, $DestAssets, $DestConfigs, $DestLogs)) {
 }
 
 $SrcCore = Join-Path $Root "core"
+if (-not (Test-Path (Join-Path $SrcCore "xray.exe"))) {
+    $AltBin = Join-Path $Root "bin"
+    if (Test-Path (Join-Path $AltBin "xray.exe")) { $SrcCore = $AltBin }
+}
 if (Test-Path $SrcCore) {
     foreach ($binName in @("xray.exe", "wintun.dll", "geoip.dat", "geosite.dat")) {
         $srcFile = Join-Path $SrcCore $binName

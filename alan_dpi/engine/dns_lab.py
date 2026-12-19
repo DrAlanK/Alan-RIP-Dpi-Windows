@@ -107,13 +107,113 @@ def _get_shared_scan_ssl_context() -> ssl.SSLContext:
     if _SHARED_SCAN_SSL_CTX is None:
         with _SHARED_SSL_LOCK:
             if _SHARED_SCAN_SSL_CTX is None:
-                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                ctx = ssl.create_default_context()
                 ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
+                ctx.verify_mode = ssl.CERT_REQUIRED
                 if hasattr(ssl, "TLSVersion"):
                     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
                 _SHARED_SCAN_SSL_CTX = ctx
     return _SHARED_SCAN_SSL_CTX
+
+
+
+def _match_wildcard_dns(host: str, pattern: str) -> bool:
+    h = str(host or "").strip().lower().rstrip(".")
+    p = str(pattern or "").strip().lower().rstrip(".")
+    if h == p:
+        return True
+    if not p.startswith("*."):
+        return False
+    suffix = p[1:]
+    if not h.endswith(suffix):
+        return False
+    prefix = h[: -len(suffix)]
+    return bool(prefix) and ("." not in prefix)
+
+
+def verify_certificate_matches_host(cert_dict: dict, expected_host: str) -> bool:
+    """Matches X.509 certificate SAN (DNS wildcard / IP) with CN fallback (Android v2.8.0)."""
+    import ipaddress as _ipaddr
+    if not cert_dict:
+        return False
+    target = str(expected_host or "").strip().lower().strip("[]")
+    if not target:
+        return False
+    try:
+        target_ip = _ipaddr.ip_address(target)
+        is_ip = True
+    except ValueError:
+        target_ip = None
+        is_ip = False
+
+    sans = cert_dict.get("subjectAltName") or ()
+    if sans:
+        for typ, val in sans:
+            v = str(val or "").strip()
+            if is_ip and typ == "IP Address":
+                try:
+                    if _ipaddr.ip_address(v) == target_ip:
+                        return True
+                except ValueError:
+                    pass
+            elif (not is_ip) and typ == "DNS":
+                if _match_wildcard_dns(target, v):
+                    return True
+        return False
+
+    for rdn in (cert_dict.get("subject") or ()):
+        for k, v in rdn:
+            if str(k).lower() == "commonname":
+                cn = str(v or "").strip()
+                if is_ip:
+                    return cn.lower() == target
+                return _match_wildcard_dns(target, cn)
+    return False
+
+
+def apply_dns_port_override(raw_url: str, port_override: int) -> str:
+    """Applies explicit port override (443/853/53/custom) to DoH/DoT/TCP/UDP DNS URI (Android v2.8.0)."""
+    import urllib.parse as _up
+    p = int(port_override or 0)
+    if not (1 <= p <= 65535):
+        return str(raw_url or "")
+    u = str(raw_url or "").strip()
+    if "://" not in u:
+        host = u.split(":", 1)[0].strip("[]")
+        return f"[{host}]:{p}" if ":" in host else f"{host}:{p}"
+    sp = _up.urlsplit(u)
+    host = sp.hostname or ""
+    if not host:
+        return u
+    host_fmt = f"[{host}]" if ":" in host else host
+    netloc = f"{host_fmt}:{p}"
+    return _up.urlunsplit((sp.scheme, netloc, sp.path, sp.query, sp.fragment))
+
+
+def pick_best_dns_result(results: List[dict]) -> Optional[dict]:
+    """Selects highest-scoring healthy, leak-free DNS probe result."""
+    candidates = [r for r in (results or []) if r.get("ok") and not r.get("poisoned")]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda r: (0 if r.get("flow_ok") else 1, 0 if r.get("no_leak") else 1, int(r.get("ping_ms") if r.get("ping_ms", -1) > 0 else 99999)))
+    return candidates[0]
+
+
+def export_verified_dns_results(results: List[dict], fmt: str = "txt") -> str:
+    """Exports verified DNS probe results in txt, csv, or json format (Android v2.8.0)."""
+    import csv as _csv, io as _io, json as _json
+    good = [r for r in (results or []) if r.get("ok") and not r.get("poisoned")]
+    f = str(fmt or "txt").strip().lower()
+    if f == "json":
+        return _json.dumps(good, indent=2, ensure_ascii=False)
+    if f == "csv":
+        buf = _io.StringIO()
+        w = _csv.writer(buf)
+        w.writerow(["address", "protocol", "ping_ms", "no_leak", "flow_ok", "blockade_status"])
+        for r in good:
+            w.writerow([r.get("address", ""), r.get("protocol", ""), r.get("ping_ms", -1), r.get("no_leak", False), r.get("flow_ok", False), r.get("blockade_status", "")])
+        return buf.getvalue()
+    return "\n".join(str(r.get("address", "")) for r in good if r.get("address"))
 
 
 class WireDnsCodec:
@@ -534,7 +634,8 @@ class ProDnsScanner:
 
         # Layer 2: Anti-poisoning & DNS Leak / Blockade check
         poisoned = any(WireDnsCodec.is_poisoned_ip(ip) for ip in resolved_ips)
-        side_ok, _s_ms, side_ips, _s_err = self._query_once(addr, "x.com", qtype=1, timeout_s=min(2.2, to_s), proxy_port=proxy_port)
+        _canary_dom = "x.com" if str(test_domain or "").strip().lower() == "youtube.com" else "youtube.com"
+        side_ok, _s_ms, side_ips, _s_err = self._query_once(addr, _canary_dom, qtype=1, timeout_s=min(2.2, to_s), proxy_port=proxy_port)
         if side_ok and any(WireDnsCodec.is_poisoned_ip(ip) for ip in side_ips):
             poisoned = True
         no_leak = (not poisoned) and bool(resolved_ips)
@@ -557,7 +658,11 @@ class ProDnsScanner:
                 except Exception:
                     pass
 
-        blockade = "POISONED (10.10.34.x)" if poisoned else ("CLEAN + FLOW" if flow_ok else "CLEAN (DPI-Blocked 443)")
+        _proto_lbl = str(entry.get("protocol") or "DNS")
+        _cert_badge = " • Cert✓" if _proto_lbl in ("DoH", "DoT") else ""
+        _leak_badge = " • NoLeak✓" if no_leak else ""
+        _flow_badge = " • Flow✓" if flow_ok else ""
+        blockade = "POISONED (10.10.34.x)" if poisoned else (f"{_proto_lbl}{_cert_badge}{_leak_badge}{_flow_badge}" if flow_ok else f"{_proto_lbl}{_cert_badge}{_leak_badge} (DPI-Blocked 443)")
         return {
             **entry,
             "ok": True,

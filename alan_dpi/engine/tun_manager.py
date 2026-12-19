@@ -114,6 +114,18 @@ class WindowsXrayTunManager:
 
     @property
     def wintun_dll_path(self) -> str:
+        parent = os.path.dirname(os.path.abspath(self.core_dir))
+        cands = [
+            os.path.join(self.core_dir, "wintun.dll"),
+            os.path.join(parent, "bin", "wintun.dll"),
+            os.path.join(parent, "core", "wintun.dll"),
+        ]
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            cands.append(os.path.join(meipass, "bin", "wintun.dll"))
+        for c in cands:
+            if os.path.isfile(c):
+                return c
         return os.path.join(self.core_dir, "wintun.dll")
 
     def has_wintun_dll(self) -> bool:
@@ -131,7 +143,8 @@ class WindowsXrayTunManager:
         else:
             wintun_arch = "x86"
 
-        tmp_zip = os.path.join(tempfile.gettempdir(), "alan_wintun_drv.zip")
+        _zfd, tmp_zip = tempfile.mkstemp(prefix="alan_wintun_", suffix=".zip")
+        os.close(_zfd)
         sess = requests.Session()
         sess.trust_env = False
         try:
@@ -161,7 +174,12 @@ class WindowsXrayTunManager:
         if (os.name != "nt") or (not self._physical_gateway):
             return
         clean = (ip_or_host or "").strip()
-        if (not clean) or clean.startswith("127.") or (not clean[0].isdigit()):
+        import ipaddress as _ipaddr
+        try:
+            _ip_obj = _ipaddr.ip_address(clean)
+            if _ip_obj.is_loopback:
+                return
+        except ValueError:
             return
         if self._pinned_endpoint_ip and (self._pinned_endpoint_ip != clean):
             self._run_cmd(["route", "delete", self._pinned_endpoint_ip])
@@ -202,6 +220,13 @@ class WindowsXrayTunManager:
             helper_exe = os.path.join(self.core_dir, "tun2socks.exe")
             if not os.path.exists(helper_exe):
                 return False, "هسته xray.exe را به نسخه ۲۵.۸ به بالا بروزرسانی کنید تا TUN بومی فعال شود."
+            if getattr(self, "_tun2socks_proc", None) is not None:
+                try:
+                    self._tun2socks_proc.terminate()
+                    self._tun2socks_proc.wait(timeout=1.5)
+                except Exception:
+                    pass
+                self._tun2socks_proc = None
             self._tun2socks_proc = subprocess.Popen(
                 [helper_exe, "-device", f"wintun://{TUN_ADAPTER_NAME}", "-proxy", f"socks5://127.0.0.1:{socks_port}"],
                 cwd=self.core_dir,
@@ -217,16 +242,15 @@ class WindowsXrayTunManager:
         if endpoint_ip:
             self.pin_endpoint_direct_route(endpoint_ip)
 
-        self._run_cmd([
-            "netsh", "interface", "ip", "set", "address",
-            f"name={TUN_ADAPTER_NAME}", "static", TUN_LOCAL_IP, TUN_SUBNET_MASK, "none"
-        ])
-        self._run_cmd([
-            "netsh", "interface", "ip", "set", "dns",
-            f"name={TUN_ADAPTER_NAME}", "static", tun_dns or "1.1.1.1", "primary"
-        ])
-        self._run_cmd(["route", "add", "0.0.0.0", "mask", "128.0.0.0", TUN_LOCAL_IP, "metric", "5"])
-        self._run_cmd(["route", "add", "128.0.0.0", "mask", "128.0.0.0", TUN_LOCAL_IP, "metric", "5"])
+        for _cmd in (
+            ["netsh", "interface", "ip", "set", "address", f"name={TUN_ADAPTER_NAME}", "static", TUN_LOCAL_IP, TUN_SUBNET_MASK, "none"],
+            ["netsh", "interface", "ip", "set", "dns", f"name={TUN_ADAPTER_NAME}", "static", tun_dns or "1.1.1.1", "primary"],
+            ["route", "add", "0.0.0.0", "mask", "128.0.0.0", TUN_LOCAL_IP, "metric", "5"],
+            ["route", "add", "128.0.0.0", "mask", "128.0.0.0", TUN_LOCAL_IP, "metric", "5"],
+        ):
+            _rc = self._run_cmd(_cmd)
+            if isinstance(_rc, int) and _rc != 0:
+                self._log(f"[TUN] Warning: command exited with code {_rc}: {' '.join(_cmd[:4])}")
 
         self.active = True
         self._log(f"[TUN] Xray Wintun active via {TUN_ADAPTER_NAME} (GW bypass: {gw})")

@@ -392,8 +392,8 @@ class TunnelStreamVerifier:
                     return False, f"BLOCKED (Google AI API Geo-Denied HTTP {api_resp.status_code} | IP={geo.get('ip', '?')} {cc or '?'} {ip_tag} | ISP={str(geo.get('isp', '-'))[:24]})"
                 if api_resp.status_code == 403 and ("api_key" not in api_txt and "unregistered" not in api_txt and "credentials" not in api_txt):
                     return False, f"BLOCKED (API 403 | {cc or '?'} {ip_tag})"
-            except Exception:
-                pass
+            except Exception as _gem_exc:
+                return False, f"BLOCKED (API Probe Error: {type(_gem_exc).__name__} | {cc or '?'} {ip_tag})"
 
             isp_s = str(geo.get("isp") or geo.get("org") or "-")[:28]
             return True, f"OK ({geo.get('ip', '?')} | {cc or 'Global'} | {ip_tag} | {isp_s})"

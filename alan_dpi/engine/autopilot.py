@@ -118,15 +118,33 @@ def _decode_hidden_url(entry: str) -> str:
 
 
 class WindowsSystemProxy:
-    @staticmethod
-    def apply(enable: bool, http_port: int = 10809):
+    _we_enabled: bool = False
+    _saved_prev: Optional[Tuple[int, str, str]] = None
+
+    @classmethod
+    def apply(cls, enable: bool, http_port: int = 10809):
         if os.name != "nt":
             return
         try:
             import winreg
             key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
-                if enable:
+            if enable:
+                if not cls._we_enabled:
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ) as rkey:
+                            pe = int(winreg.QueryValueEx(rkey, "ProxyEnable")[0] or 0)
+                            try:
+                                ps = str(winreg.QueryValueEx(rkey, "ProxyServer")[0] or "")
+                            except OSError:
+                                ps = ""
+                            try:
+                                po = str(winreg.QueryValueEx(rkey, "ProxyOverride")[0] or "")
+                            except OSError:
+                                po = ""
+                            cls._saved_prev = (pe, ps, po)
+                    except OSError:
+                        cls._saved_prev = (0, "", "")
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
                     winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1)
                     winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, f"127.0.0.1:{int(http_port)}")
                     winreg.SetValueEx(
@@ -136,13 +154,79 @@ class WindowsSystemProxy:
                         winreg.REG_SZ,
                         "localhost;127.*;10.*;192.168.*;*.ir;<local>",
                     )
-                else:
-                    winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 0)
+                cls._we_enabled = True
+            else:
+                if not cls._we_enabled:
+                    return
+                pe, ps, po = cls._saved_prev if cls._saved_prev is not None else (0, "", "")
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, int(pe))
+                    if ps:
+                        winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, ps)
+                    if po:
+                        winreg.SetValueEx(key, "ProxyOverride", 0, winreg.REG_SZ, po)
+                cls._we_enabled = False
+                cls._saved_prev = None
             internet_set_option = ctypes.windll.Wininet.InternetSetOptionW
             internet_set_option(0, 39, 0, 0)
             internet_set_option(0, 37, 0, 0)
         except Exception:
             pass
+
+
+def _is_reality_uri(uri: str) -> bool:
+    u = str(uri or "").lower()
+    return ("security=reality" in u) or ("pbk=" in u)
+
+
+_ALAN_JOB_HANDLE = None
+
+
+def _ensure_windows_kill_on_close_job():
+    global _ALAN_JOB_HANDLE
+    if os.name != "nt" or _ALAN_JOB_HANDLE is not None:
+        return _ALAN_JOB_HANDLE
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _IO_COUNTERS(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ("ReadOperationCount", "WriteOperationCount", "OtherOperationCount", "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+        class _BASIC_LIMIT(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class _EXT_LIMIT(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _BASIC_LIMIT),
+                ("IoInfo", _IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        k32 = ctypes.windll.kernel32
+        h_job = k32.CreateJobObjectW(None, None)
+        if not h_job:
+            return None
+        info = _EXT_LIMIT()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        k32.SetInformationJobObject(h_job, 9, ctypes.byref(info), ctypes.sizeof(info))
+        _ALAN_JOB_HANDLE = h_job
+        return h_job
+    except Exception:
+        return None
 
 
 class AlanAutoPilotEngine:
@@ -231,16 +315,7 @@ class AlanAutoPilotEngine:
         except Exception:
             pass
         gc.collect()
-        if os.name == "nt":
-            try:
-                import ctypes
-                k32 = ctypes.windll.kernel32
-                k32.GetCurrentProcess.restype = ctypes.c_void_p
-                k32.SetProcessWorkingSetSize.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t]
-                k32.SetProcessWorkingSetSize.restype = ctypes.c_int
-                k32.SetProcessWorkingSetSize(k32.GetCurrentProcess(), ctypes.c_size_t(-1), ctypes.c_size_t(-1))
-            except Exception:
-                pass
+        # Removed SetProcessWorkingSetSize(-1, -1): causes hard page faults & UI stutter
         after = self.get_hardware_usage()
         freed = round(max(0.0, before["total_mb"] - after["total_mb"]), 1)
         self.emit_log(
@@ -359,7 +434,23 @@ class AlanAutoPilotEngine:
         on_verified_outputs: Optional[Callable[[List[dict]], None]] = None,
     ):
         self.base_dir = base_dir
-        self.core_dir = os.path.join(base_dir, "core")
+        _cand_core = os.path.join(base_dir, "core")
+        _cand_bin = os.path.join(base_dir, "bin")
+        _exe_n = "xray.exe" if os.name == "nt" else "xray"
+        if (not os.path.isfile(os.path.join(_cand_core, _exe_n))) and os.path.isfile(os.path.join(_cand_bin, _exe_n)):
+            self.core_dir = _cand_bin
+        else:
+            self.core_dir = _cand_core
+        self._is_admin_cached = is_windows_admin()
+        self._ui_visible = True
+        self._stop_event = threading.Event()
+        self._watchdog_recovering = False
+        try:
+            import atexit
+            _ensure_windows_kill_on_close_job()
+            atexit.register(lambda: WindowsSystemProxy.apply(False, 0))
+        except Exception:
+            pass
         self.configs_dir = os.path.join(base_dir, "configs")
         self.logs_dir = os.path.join(base_dir, "logs")
         for folder in (self.core_dir, self.configs_dir, self.logs_dir):
@@ -2647,6 +2738,7 @@ class AlanAutoPilotEngine:
                             custom_stride=self.settings.forward_stride_bytes,
                             jitter_bytes=self.settings.stride_jitter_bytes,
                             raw_passthrough=(vec.family == "DIRECT"),
+                            preserve_single_tls_record=_is_reality_uri(cand_node.uri),
                             flush_existing_pool=True,
                         )
 
@@ -2693,6 +2785,7 @@ class AlanAutoPilotEngine:
                     custom_stride=self.settings.forward_stride_bytes,
                     jitter_bytes=self.settings.stride_jitter_bytes,
                     raw_passthrough=(win_vec.family == "DIRECT"),
+                    preserve_single_tls_record=_is_reality_uri(win_node.uri),
                     flush_existing_pool=True,
                 )
 
@@ -2994,6 +3087,7 @@ class AlanAutoPilotEngine:
                             custom_stride=self.settings.forward_stride_bytes,
                             jitter_bytes=self.settings.stride_jitter_bytes,
                             raw_passthrough=(vec.family == "DIRECT"),
+                            preserve_single_tls_record=_is_reality_uri(nd.uri),
                             flush_existing_pool=True,
                         )
 
@@ -3155,6 +3249,7 @@ class AlanAutoPilotEngine:
                         custom_stride=self.settings.forward_stride_bytes,
                         jitter_bytes=self.settings.stride_jitter_bytes,
                         raw_passthrough=(vec.family == "DIRECT"),
+                        preserve_single_tls_record=_is_reality_uri(node.uri),
                         flush_existing_pool=True,
                     )
 
@@ -3512,14 +3607,23 @@ class AlanAutoPilotEngine:
         self._set_state(EngineState.DISCONNECTED, "آماده اتصال", "تونل به صورت ایمن قطع شد", progress=0)
         self._emit_task_progress(False, 0, "")
 
+        with self._state_lock:
+            teardown_gen = self._op_generation
+
         def _async_teardown():
+            if teardown_gen != self._op_generation:
+                return
             self.tun.stop()
+            if teardown_gen != self._op_generation:
+                return
             self.bridge.refresh_physical_interface(enable_tun_bind=False)
             self.per_app_gateway.set_physical_bind_ip("")
             WindowsSystemProxy.apply(False, self.xray.active_http_port)
             PerAppSplitGateway.sync_winhttp_proxy(False, 0)
             self.bridge.drop_active_connections()
             self.xray.stop()
+            if teardown_gen != self._op_generation:
+                return
             self._emit_tun_status(self.settings.tun_enabled, False, "Disconnected")
             self.emit_log("[AutoPilot] Tunnel stopped and routes restored.")
 
@@ -3530,6 +3634,8 @@ class AlanAutoPilotEngine:
             self._op_generation += 1
             self._shutdown_flag = True
             self._abort_flag = True
+        if hasattr(self, "_stop_event"):
+            self._stop_event.set()
             self._scan_abort_flag = True
             self._task_abort_flag = True
         self.tun.stop()
@@ -3609,6 +3715,7 @@ class AlanAutoPilotEngine:
                     custom_stride=self.settings.forward_stride_bytes,
                     jitter_bytes=self.settings.stride_jitter_bytes,
                     raw_passthrough=(use_native_xray_frag or (vec.family == "DIRECT")),
+                    preserve_single_tls_record=_is_reality_uri(node.uri),
                     flush_existing_pool=True,
                 )
                 q_ok, q_ms, _ = self._probe_fast_tuple(http_port=self.xray.active_http_port, timeout=4.2)
@@ -3648,6 +3755,7 @@ class AlanAutoPilotEngine:
                         custom_stride=self.settings.forward_stride_bytes,
                         jitter_bytes=self.settings.stride_jitter_bytes,
                         raw_passthrough=(vec.family == "DIRECT"),
+                        preserve_single_tls_record=_is_reality_uri(node.uri),
                         flush_existing_pool=True,
                     )
                     q_ok, q_ms, _ = self._probe_fast_tuple(http_port=self.xray.active_http_port, timeout=4.0)
@@ -3717,6 +3825,7 @@ class AlanAutoPilotEngine:
                     custom_stride=self.settings.forward_stride_bytes,
                     jitter_bytes=self.settings.stride_jitter_bytes,
                     raw_passthrough=(best_v.family == "DIRECT"),
+                    preserve_single_tls_record=_is_reality_uri(node.uri),
                     flush_existing_pool=True,
                 )
                 self._lock_winning_tunnel(
@@ -3866,8 +3975,21 @@ class AlanAutoPilotEngine:
             return asdict(self.snapshot)
 
     def _telemetry_ticker_loop(self):
+        _adm = getattr(self, "_is_admin_cached", None)
+        if _adm is None:
+            _adm = is_windows_admin()
+            self._is_admin_cached = _adm
         while not self._shutdown_flag:
-            time.sleep(1.0)
+            with self._state_lock:
+                _conn_now = self.snapshot.is_connected
+            _wait_s = 1.0 if (_conn_now and getattr(self, "_ui_visible", True)) else 3.0
+            if hasattr(self, "_stop_event"):
+                if self._stop_event.wait(timeout=_wait_s):
+                    break
+            else:
+                time.sleep(_wait_s)
+            if not _conn_now and not getattr(self, "_ui_visible", True):
+                continue
             now = time.perf_counter()
             dt = max(0.1, now - self._prev_tick_ts)
             self._prev_tick_ts = now
@@ -3904,8 +4026,8 @@ class AlanAutoPilotEngine:
                 self.snapshot.uptime_seconds = up_sec
                 self.snapshot.uptime_label = format_uptime_hms(up_sec)
                 self.snapshot.tun_enabled = self.settings.tun_enabled
-                self.snapshot.tun_active = self.tun.active or (self.settings.tun_enabled and is_windows_admin())
-                self.snapshot.tun_badge = "ON" if (self.settings.tun_enabled and is_windows_admin()) else "OFF"
+                self.snapshot.tun_active = self.tun.active or (self.settings.tun_enabled and _adm)
+                self.snapshot.tun_badge = "ON" if (self.settings.tun_enabled and _adm) else "OFF"
                 self.snapshot.auto_mode_enabled = self.is_auto_repo_mode()
                 self.snapshot.preferred_auto_location = self.get_selected_auto_location()
                 self.snapshot.doh_shield_active = self.doh_engine.veil_active
@@ -3946,20 +4068,27 @@ class AlanAutoPilotEngine:
                 if (missed >= 2) and self.snapshot.is_connected:
                     missed = 0
                     worker_idle = (self._worker_thread is None) or (not self._worker_thread.is_alive())
-                    if worker_idle:
+                    if worker_idle and (not getattr(self, "_watchdog_recovering", False)):
                         active_node = self._active_runtime_node
+                        if (active_node is None) and (not self.is_auto_repo_mode()):
+                            continue
                         if active_node is not None:
                             active_node.cached_vector_id = ""
                         with self._state_lock:
                             self._op_generation += 1
                             gen_id = self._op_generation
                             self._abort_flag = False
+                            self._watchdog_recovering = True
                         self._set_state(EngineState.RECOVERING, "ترمیم خودکار مسیر...", "سوییچ خودکار به مسیر جایگزین", 35)
-                        target_fn = (
-                            self._run_auto_repository_only_connect
-                            if self.is_auto_repo_mode()
-                            else (lambda g: self._run_single_user_node_connect(g, active_node))
-                        )
+                        def _guarded_target(g, _nd=active_node):
+                            try:
+                                if self.is_auto_repo_mode():
+                                    self._run_auto_repository_only_connect(g)
+                                elif _nd is not None:
+                                    self._run_single_user_node_connect(g, _nd)
+                            finally:
+                                self._watchdog_recovering = False
+                        target_fn = _guarded_target
                         self._worker_thread = threading.Thread(
                             target=target_fn,
                             args=(gen_id,),
@@ -4171,10 +4300,13 @@ class AlanAutoPilotEngine:
 
             while not self._is_op_cancelled(gen_id) and self.snapshot.is_connected:
                 wait_sec = 10 if fails > 0 else max(30, min(120, int(getattr(self.settings, "watchdog_interval_sec", 60) or 60)))
-                for _ in range(wait_sec):
-                    if self._is_op_cancelled(gen_id) or not self.snapshot.is_connected:
+                if hasattr(self, "_stop_event"):
+                    if self._stop_event.wait(timeout=wait_sec):
                         return
-                    time.sleep(1.0)
+                else:
+                    time.sleep(wait_sec)
+                if self._is_op_cancelled(gen_id) or not self.snapshot.is_connected:
+                    return
                 if not bool(getattr(self.settings, "watchdog_enabled", True)):
                     continue
 
@@ -4211,28 +4343,40 @@ class AlanAutoPilotEngine:
 
 
 
+
+    def run_mtu_scan(self, target: str = "1.1.1.1", auto_apply: bool = True, stop_event=None) -> dict:
+        """Runs Windows DF-bit PMTU discovery (Android v2.8.0 AlanMtuScanner port) and optionally applies TUN MTU."""
+        from alan_dpi.engine.mtu_finder import MtuFinder
+        res = MtuFinder.discover_optimal_mtu_v2(
+            target=target,
+            stop_event=stop_event,
+            on_step=lambda mtu, ok, detail: self.emit_log(f"[MTU] {mtu} -> {'OK' if ok else 'FAIL'} ({detail})"),
+        )
+        self.emit_log(f"[MTU] {res.get('message', '')}")
+        if auto_apply and res.get("ok") and int(res.get("recommended_tun_mtu", 0) or 0) >= 1200:
+            new_mtu = int(res["recommended_tun_mtu"])
+            try:
+                self.settings.tun_mtu = new_mtu
+                if hasattr(self, "_save_settings"):
+                    self._save_settings()
+            except Exception:
+                pass
+        return res
+
     def hot_reload_active_connection(self) -> bool:
         """Applies updated Pro NetOps / DNS settings immediately to the active connection."""
         self.flush_all_dns_caches(include_os=False)
         if not self.snapshot.is_connected:
             return False
         node = getattr(self, "_active_runtime_node", None)
-        uid = getattr(node, "uid", "") if node is not None else ""
+        uri = str(getattr(node, "uri", "") or "").strip() if node is not None else ""
         self.emit_log("[Pro-NetOps] Hot-Reloading active tunnel with new DNS/Socket/Routing config...")
-        for m_name in ("connect_profile", "connect_node", "connect_user_profile", "start_connection", "connect"):
-            fn = getattr(self, m_name, None)
-            if callable(fn):
-                try:
-                    import inspect
-                    sig = inspect.signature(fn)
-                    if uid and len(sig.parameters) >= 1:
-                        fn(uid)
-                    else:
-                        fn()
-                    return True
-                except Exception as exc:
-                    self.emit_log(f"[Pro-NetOps] Hot-Reload invoke ({m_name}) note: {exc}")
-        return False
+        try:
+            self.request_connect(uri)
+            return True
+        except Exception as exc:
+            self.emit_log(f"[Pro-NetOps] Hot-Reload error: {exc}")
+            return False
 
 
 

@@ -2278,9 +2278,8 @@ class TacticalChronometerWidget(QWidget):
         self._arc_angle = 0.0
 
         self._timer = QTimer(self)
-        self._timer.setInterval(16)
+        self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
-        self._timer.start()
 
     def sizeHint(self) -> QSize:
         return QSize(182, 50)
@@ -2299,6 +2298,11 @@ class TacticalChronometerWidget(QWidget):
         clean = str(uptime_label or "").strip()
         self._uptime_label = clean if clean else "00:00:00"
         self._is_connected = bool(is_connected)
+        if self._is_connected:
+            if not self._timer.isActive():
+                self._timer.start()
+        elif self._timer.isActive():
+            self._timer.stop()
         self.update()
 
     def _seconds_ratio(self) -> float:
@@ -2396,9 +2400,8 @@ class RouteTopologyStrip(QWidget):
         self._flow = 0.0
 
         self._timer = QTimer(self)
-        self._timer.setInterval(16)
+        self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
-        self._timer.start()
 
     def set_palette_theme(self, palette: ThemePalette) -> None:
         self._palette = palette
@@ -2428,6 +2431,11 @@ class RouteTopologyStrip(QWidget):
             self._dest_label = f"{spec.localized_name()} ({spec.code})"
         else:
             self._dest_label = "---"
+        if self._phase in ("CONNECTING", "CONNECTED"):
+            if not self._timer.isActive():
+                self._timer.start()
+        elif self._timer.isActive():
+            self._timer.stop()
         self.update()
 
     def _tick(self) -> None:
@@ -2925,17 +2933,8 @@ class JustifiedFlowLayout(QLayout):
 
 
 def _trim_windows_working_set() -> None:
-    if os.name != "nt":
-        return
-    try:
-        import ctypes
-        k32 = ctypes.windll.kernel32
-        k32.GetCurrentProcess.restype = ctypes.c_void_p
-        k32.SetProcessWorkingSetSize.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t]
-        k32.SetProcessWorkingSetSize.restype = ctypes.c_int
-        k32.SetProcessWorkingSetSize(k32.GetCurrentProcess(), ctypes.c_size_t(-1), ctypes.c_size_t(-1))
-    except Exception:
-        pass
+    # Disabled SetProcessWorkingSetSize(-1, -1) to prevent hard page faults & UI stutter
+    return
 
 
 class PowerAwareTimerController(QObject):
@@ -2970,12 +2969,12 @@ class PowerAwareTimerController(QObject):
             return found
         for t in root.findChildren(QTimer):
             iv = int(t.interval())
-            if isinstance(t.parent(), _QW) and (1 <= iv <= 85):
+            if isinstance(t.parent(), _QW) and (1 <= iv <= 120):
                 found.add(t)
         for w in root.findChildren(_QW):
             for attr in ("_timer", "timer", "_anim_timer", "anim_timer", "_frame_timer", "_wave_timer", "_orb_timer"):
                 obj = getattr(w, attr, None)
-                if isinstance(obj, QTimer) and (1 <= int(obj.interval()) <= 85):
+                if isinstance(obj, QTimer) and (1 <= int(obj.interval()) <= 120):
                     found.add(obj)
         return found
 

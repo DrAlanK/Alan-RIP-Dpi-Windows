@@ -7,7 +7,8 @@ try:
     import sys as _sys
     import threading as _th
     import traceback as _tb
-    _cdir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "configs")
+    _base_c = _os.path.dirname(_os.path.abspath(_sys.executable)) if getattr(_sys, "frozen", False) else _os.path.dirname(_os.path.abspath(__file__))
+    _cdir = _os.path.join(_base_c, "configs")
     _os.makedirs(_cdir, exist_ok=True)
     _cfh = open(_os.path.join(_cdir, "last_crash.log"), "a", encoding="utf-8", errors="ignore")
     _fh.enable(file=_cfh, all_threads=True)
@@ -221,10 +222,8 @@ def main():
             window.set_controller(controller)
 
     _wire_controller_to_window(controller, window)
-    polish_timer = QTimer(window)
-    polish_timer.setInterval(450)
-    polish_timer.timeout.connect(lambda: _polish_all_tables_and_buttons(window))
-    polish_timer.start()
+    # Event-driven polish only (removed always-on 450ms timer that burned CPU even in tray)
+    QTimer.singleShot(250, lambda: _polish_all_tables_and_buttons(window))
     controller.scan_row_emitted.connect(lambda _r: QTimer.singleShot(20, lambda: _polish_all_tables_and_buttons(window)))
     controller.scan_results_ranked.connect(lambda _rs: QTimer.singleShot(20, lambda: _polish_all_tables_and_buttons(window)))
     controller.profiles_updated.connect(lambda _p, _i: QTimer.singleShot(20, lambda: _polish_all_tables_and_buttons(window)))
